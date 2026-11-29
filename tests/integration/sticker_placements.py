@@ -8,9 +8,10 @@ from __future__ import annotations
 import json
 from urllib.parse import quote
 
-from acl_test import ADMIN, EXT, TALK, add, call, new_user, png, room
+from acl_test import ADMIN, BASE, EXT, TALK, add, call, new_user, png, room
 
 CHAT = "/ocs/v2.php/apps/spreed/api/v1/chat"
+MAX_PLACEMENTS = 12
 
 
 def status(result, expected, step):
@@ -25,13 +26,17 @@ def dav_path(account, file_path):
     return "/remote.php/dav/files/" + "/".join(quote(segment, safe="") for segment in segments)
 
 
-def image_reply(owner, token, target):
+def upload_sticker(owner):
     folder = "Sticker originals"
     filename = folder + "/sticker č. 1.png"
     status(call("MKCOL", dav_path(owner, folder), owner, raw_response=True), 201, "DAV original folder")
     image = png(4, 3)
     status(call("PUT", dav_path(owner, filename), owner, image, {"Content-Type": "image/png"}, raw_response=True),
            201, "DAV image upload")
+    return filename, image
+
+
+def share_reply(owner, token, target, filename):
     metadata = json.dumps({"messageType": "comment", "caption": "Sticker image", "replyTo": target})
     share = status(call("POST", "/ocs/v2.php/apps/files_sharing/api/v1/shares", owner,
                         {"shareType": 10, "shareWith": token, "path": "/" + filename, "talkMetaData": metadata}),
@@ -45,7 +50,21 @@ def image_reply(owner, token, target):
     ))
     assert reply["actorType"] == "users" and reply["actorId"] == owner[0]
     assert reply["parent"]["id"] == target and reply["token"] == token
-    return reply["id"], file_id, filename, image
+    return reply["id"], file_id
+
+
+def copy_sticker(owner, original_path, number):
+    folder = original_path.rsplit("/", 1)[0]
+    filename = f"{folder}/copy-{number}.png"
+    status(call("COPY", dav_path(owner, original_path), owner,
+                headers={"Destination": BASE + dav_path(owner, filename), "Overwrite": "F"}, raw_response=True),
+           201, "Copy uploaded PNG")
+    return filename
+
+
+def message_ids(path, reader):
+    data = status(call("GET", path, reader), 200, "Second participant lists placements")
+    return {item["messageId"] for item in data["items"]}
 
 
 def main():
@@ -68,7 +87,8 @@ def main():
                        (200, 201), "Talk target")["id"]
         wrong = status(call("POST", f"{CHAT}/{token}", author, {"message": "Other sticker target"}),
                        (200, 201), "Talk unrelated target")["id"]
-        source, file_id, original_path, original_bytes = image_reply(author, token, first)
+        original_path, original_bytes = upload_sticker(author)
+        source, file_id = share_reply(author, token, first, original_path)
         path = f"{EXT}/room/{token}/sticker/{source}"
         nearby = f"{EXT}/room/{token}/stickers?targetIds={first},{wrong}"
         delete = f"{path}?targetId={first}"
@@ -92,10 +112,31 @@ def main():
         assert status(call("GET", nearby, reader), 200, "Second participant sees removed placement") == {"items": []}
 
         status(call("PUT", path, author, geometry), 200, "Author can place again")
+        filled = {source}
+        for number in range(1, MAX_PLACEMENTS):
+            copy = copy_sticker(author, original_path, number)
+            reply, _ = share_reply(author, token, first, copy)
+            status(call("PUT", f"{EXT}/room/{token}/sticker/{reply}", author, geometry), 200, "Fill placement slot")
+            filled.add(reply)
+        assert len(filled) == MAX_PLACEMENTS and message_ids(nearby, reader) == filled
+
+        copy = copy_sticker(author, original_path, MAX_PLACEMENTS)
+        replacement, _ = share_reply(author, token, first, copy)
+        replacement_path = f"{EXT}/room/{token}/sticker/{replacement}"
+        status(call("PUT", replacement_path, author, geometry), 422, "Full target refuses another placement")
         status(call("DELETE", f"{CHAT}/{token}/{source}", author), (200, 204), "Delete original Talk attachment message")
-        assert status(call("GET", nearby, reader), 200, "Source deletion hides placement") == {"items": []}
+        for account in (author, reader):
+            context = status(call("GET", f"{CHAT}/{token}/{source}/context?limit=0", account),
+                             200, "Read deleted attachment context")
+            deleted, = context
+            assert deleted["id"] == source and deleted["deleted"] is True
+            assert deleted["messageType"] == "comment_deleted" and deleted["systemMessage"] == ""
+        filled.remove(source)
+        assert message_ids(nearby, reader) == filled
+        status(call("PUT", replacement_path, author, geometry), 200, "Deleted source frees a placement slot")
+        assert message_ids(nearby, reader) == filled | {replacement}
         status(call("DELETE", delete, author), 200, "Author clears hidden placement")
-        print("PASS actual PNG reply, two-member visibility, reader-relative DAV bytes, author ACL and deletion")
+        print("PASS PNG reply, recipient DAV bytes, author ACL, placement cap and reuse after Talk deletion")
     finally:
         if token is not None:
             status(call("DELETE", f"{TALK}/room/{token}", accounts[0]), 200, "Delete test room")
