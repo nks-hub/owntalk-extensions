@@ -17,7 +17,7 @@ is available for the user:
   "version": "0.8.0",
   "api": 1,
   "features": ["appearance.colors", "appearance.bubbles", "appearance.presets",
-               "appearance.image", "composer.quickEmoji", "chat.stickerPlacements"],
+               "appearance.image", "composer.quickEmoji", "chat.stickerPlacements", "chat.stickerLayers"],
   "acl": "roles",
   "roomTypes": ["one2one", "group", "public"],
   "presets": ["aurora", "sunset", "forest", "ocean", "dots", "grid", "lavender", "peach", "mint", "nebula", "bokeh", "waves", "dunes", "topo", "stars", "confetti"],
@@ -337,6 +337,26 @@ message, a withdrawn share, or a changed file version hides the placement.
 
 The author can remove a placement with DELETE
 `/room/{token}/sticker/{messageId}?targetId=12`. It returns `{}`.
+
+### Stickers attached directly to a message
+
+With `chat.stickerLayers`, a client can attach an image to a visible Talk message in a local room.
+Use `/room/{token}/sticker-layers` as the base path, relative to the extension API.
+The server stores the image and placement together. Creating a layer leaves Talk history and Files unchanged.
+
+| Method | Path below the base | Request | Result |
+| --- | --- | --- | --- |
+| GET | `?targetIds=12,34` | Up to 25 visible message IDs | `{items:[...]}` in insertion order within each target |
+| PUT | `/{targetId}/{id}` | `{digest,png,x,y,scale,rotation}` | Placement metadata |
+| GET | `/{targetId}/{id}` | | `{digest,png}` |
+| PUT | `/{targetId}/{id}/position` | `{x,y,scale,rotation}` | Updated placement metadata |
+| DELETE | `/{targetId}/{id}` | | `{}` |
+
+The client generates a lowercase UUID v4 for each placement. `digest` is the lowercase SHA-256 of the original PNG or APNG, and `png` is its standard base64 encoding. The same image limits apply as in the personal sticker collection. Each message holds up to 12 direct layers. Position and rotation use the units described above.
+
+Metadata includes `id`, `targetId`, `digest`, `authorId`, `createdAt` (Unix seconds), the four position values, and `canEdit` for the current caller. Moving a layer preserves its position in the stacking order. A repeated create with the original payload returns its current position. A conflicting create returns 409. Replaying a create after deletion returns 404.
+
+Reading a layer or its bytes requires current access to the target. The author can move or remove a layer while they have permission to send messages in the room.
 
 ### Personal sticker collection
 

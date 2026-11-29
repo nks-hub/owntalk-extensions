@@ -48,6 +48,7 @@ final class Capabilities implements ICapability {
 			$features[] = 'chat.photoNotes';
 			if (function_exists('imagecreatefromstring')) {
 				$features[] = 'chat.stickerPlacements';
+				$features[] = 'chat.stickerLayers';
 			}
 			if ($this->signal->isAvailable()) {
 				$features[] = 'signal.notifyPush';

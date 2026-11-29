@@ -13,6 +13,7 @@ use OCA\OwnTalkExtensions\Service\PersonalRoomDocuments;
 use OCA\OwnTalkExtensions\Service\PhotoNotes;
 use OCA\OwnTalkExtensions\Service\RoomAccess;
 use OCA\OwnTalkExtensions\Service\RoomAccessContext;
+use OCA\OwnTalkExtensions\Service\StickerLayers;
 use OCA\OwnTalkExtensions\Service\StickerPlacements;
 use OCA\OwnTalkExtensions\Service\TalkOcsClient;
 use OCP\AppFramework\Http\Attribute\ApiRoute;
@@ -26,7 +27,7 @@ use OCP\IUserSession;
 final class RoomDocumentController extends OCSController {
 	public function __construct(IRequest $request, private IUserSession $users, private RoomAccess $rooms,
 		private TalkOcsClient $talk, private AccessPolicy $policy, private PersonalRoomDocuments $personal,
-		private PhotoNotes $photos, private StickerPlacements $stickers) {
+		private PhotoNotes $photos, private StickerPlacements $stickers, private StickerLayers $layers) {
 		parent::__construct(Application::APP_ID, $request);
 	}
 
@@ -175,6 +176,46 @@ final class RoomDocumentController extends OCSController {
 	#[ApiRoute(verb: 'DELETE', url: '/api/v1/room/{token}/sticker/{messageId}', requirements: ['messageId' => '[0-9]+'])]
 	public function deleteSticker(string $token, mixed $messageId, mixed $targetId = null): DataResponse {
 		return $this->writeSticker($token, fn ($owner) => $this->stickers->remove($owner, $token, $messageId, $targetId));
+	}
+
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 120, period: 60)]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/room/{token}/sticker-layers')]
+	public function stickerLayers(string $token, mixed $targetIds = ''): DataResponse {
+		return $this->request($token, fn ($owner, $auth, $ctx) => $this->layers->list(
+			$owner, $auth, $token, $targetIds, $this->policy->canEditShared($ctx, AccessPolicy::POLICY_CHAT, true)));
+	}
+
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 240, period: 60)]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/room/{token}/sticker-layers/{targetId}/{id}')]
+	public function stickerLayerImage(string $token, mixed $targetId, string $id): DataResponse {
+		return $this->request($token, fn ($owner, $auth) => $this->layers->image($auth, $token, $targetId, $id));
+	}
+
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 60, period: 60)]
+	#[ApiRoute(verb: 'PUT', url: '/api/v1/room/{token}/sticker-layers/{targetId}/{id}')]
+	public function putStickerLayer(string $token, mixed $targetId, string $id, mixed $digest = null, mixed $png = null,
+		mixed $x = null, mixed $y = null, mixed $scale = null, mixed $rotation = null): DataResponse {
+		return $this->writeSticker($token, fn ($owner, $auth) =>
+			$this->layers->place($owner, $auth, $token, $targetId, $id, $digest, $png, $x, $y, $scale, $rotation));
+	}
+
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 120, period: 60)]
+	#[ApiRoute(verb: 'PUT', url: '/api/v1/room/{token}/sticker-layers/{targetId}/{id}/position')]
+	public function moveStickerLayer(string $token, mixed $targetId, string $id, mixed $x = null, mixed $y = null,
+		mixed $scale = null, mixed $rotation = null): DataResponse {
+		return $this->writeSticker($token, fn ($owner, $auth) =>
+			$this->layers->move($owner, $auth, $token, $targetId, $id, $x, $y, $scale, $rotation));
+	}
+
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 60, period: 60)]
+	#[ApiRoute(verb: 'DELETE', url: '/api/v1/room/{token}/sticker-layers/{targetId}/{id}')]
+	public function deleteStickerLayer(string $token, mixed $targetId, string $id): DataResponse {
+		return $this->writeSticker($token, fn ($owner, $auth) => $this->layers->remove($owner, $auth, $token, $targetId, $id));
 	}
 
 	private function writeSticker(string $token, callable $write): DataResponse {

@@ -8,16 +8,14 @@ declare(strict_types=1);
 namespace OCA\OwnTalkExtensions\Service;
 
 use OCA\OwnTalkExtensions\Db\RoomDocuments;
+use OCA\OwnTalkExtensions\Db\StickerPayloads;
 use OCA\OwnTalkExtensions\Exception\RoomToolException;
-use OCP\DB\QueryBuilder\IQueryBuilder;
-use OCP\IDBConnection;
 
 final class StickerLibrary {
-	private const TABLE = 'owntalk_sticker_bytes';
 	public const MAX_ITEMS = 96;
 	public const MAX_TOTAL = 32 * 1024 * 1024;
 
-	public function __construct(private IDBConnection $db, private RoomDocuments $documents) {
+	public function __construct(private StickerPayloads $payloads, private RoomDocuments $documents) {
 	}
 
 	private function scope(string $owner): string {
@@ -40,21 +38,8 @@ final class StickerLibrary {
 
 	public function get(string $owner, string $id): array {
 		$this->checkId($id);
-		$q = $this->db->getQueryBuilder();
-		$q->select('payload')->from(self::TABLE)
-			->where($q->expr()->eq('owner_key', $q->createNamedParameter($this->scope($owner))))
-			->andWhere($q->expr()->eq('digest', $q->createNamedParameter($id)));
-		$result = $q->executeQuery();
-		try {
-			$payload = $result->fetchOne();
-			if ($payload === false) {
-				throw new RoomToolException(404);
-			}
-			$bytes = is_resource($payload) ? stream_get_contents($payload) : $payload;
-			return ['id' => $id, 'size' => strlen($bytes), 'png' => base64_encode($bytes)];
-		} finally {
-			$result->closeCursor();
-		}
+		$bytes = $this->payloads->get($this->scope($owner), $id);
+		return ['id' => $id, 'size' => strlen($bytes), 'png' => base64_encode($bytes)];
 	}
 
 	public function put(string $owner, string $id, string $encoded, ?string $operationId = null): array {
@@ -74,12 +59,7 @@ final class StickerLibrary {
 			if (count($index) >= self::MAX_ITEMS || array_sum($index) + $size > self::MAX_TOTAL) {
 				throw new RoomToolException(413);
 			}
-			$q = $this->db->getQueryBuilder();
-			$q->insert(self::TABLE)->values([
-				'owner_key' => $q->createNamedParameter($scope),
-				'digest' => $q->createNamedParameter($id),
-				'payload' => $q->createNamedParameter($bytes, IQueryBuilder::PARAM_LOB),
-			])->executeStatement();
+			$this->payloads->insert($scope, $id, $bytes);
 			$index[$id] = $size;
 			return $index;
 		});
@@ -97,9 +77,7 @@ final class StickerLibrary {
 			PersonalRoomDocuments::uuid($operationId);
 		}
 		$after = $this->documents->change($scope, $owner, $operationId, ['delete', $id], function (array $index) use ($scope, $id) {
-			$q = $this->db->getQueryBuilder();
-			$q->delete(self::TABLE)->where($q->expr()->eq('owner_key', $q->createNamedParameter($scope)))
-				->andWhere($q->expr()->eq('digest', $q->createNamedParameter($id)))->executeStatement();
+			$this->payloads->remove($scope, $id);
 			unset($index[$id]);
 			return $index;
 		});
@@ -107,8 +85,6 @@ final class StickerLibrary {
 	}
 
 	public function purgeOwner(string $owner): void {
-		$q = $this->db->getQueryBuilder();
-		$q->delete(self::TABLE)->where($q->expr()->eq('owner_key', $q->createNamedParameter($this->scope($owner))))
-			->executeStatement();
+		$this->payloads->purge($this->scope($owner));
 	}
 }

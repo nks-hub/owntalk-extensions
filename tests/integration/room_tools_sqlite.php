@@ -9,6 +9,7 @@ use OC\Migration\NullOutput;
 use OC\Comments\Manager as Comments;
 use OCA\OwnTalkExtensions\Db\RoomToolsRepository;
 use OCA\OwnTalkExtensions\Db\RoomDocuments;
+use OCA\OwnTalkExtensions\Db\StickerPayloads;
 use OCA\OwnTalkExtensions\Service\PersonalRoomDocuments;
 use OCA\OwnTalkExtensions\Service\PhotoNotes;
 use OCA\OwnTalkExtensions\Service\PhotoFileAccess;
@@ -189,7 +190,7 @@ try {
 	$schema = new SchemaWrapper($connection);
 	(new Version9000Date20261129000100())->changeSchema(new NullOutput(), fn () => $schema, []);
 	$connection->migrateToSchema($schema->getWrappedSchema());
-	$library = new StickerLibrary($adapter, $docs);
+	$library = new StickerLibrary(new StickerPayloads($adapter), $docs);
 	$png = imagecreatetruecolor(2, 1);
 	ob_start();
 	imagepng($png);

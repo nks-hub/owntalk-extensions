@@ -37,6 +37,8 @@ final class RoomToolsCapabilitiesTest extends TestCase {
 			self::assertSame(function_exists('imagecreatefromstring'), in_array('user.stickerLibrary', $data['features'], true));
 			self::assertSame($origin !== null && function_exists('imagecreatefromstring'),
 				in_array('chat.stickerPlacements', $data['features'], true));
+			self::assertSame($origin !== null && function_exists('imagecreatefromstring'),
+				in_array('chat.stickerLayers', $data['features'], true));
 			foreach (['chat.checklists', 'chat.unansweredReminders', 'personal.draftHandoff', 'chat.photoNotes'] as $feature) {
 				self::assertSame($origin !== null, in_array($feature, $data['features'], true));
 			}

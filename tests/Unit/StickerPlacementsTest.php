@@ -6,6 +6,7 @@ namespace OCA\OwnTalkExtensions\Tests\Unit;
 
 use OCA\OwnTalkExtensions\Controller\RoomDocumentController;
 use OCA\OwnTalkExtensions\Db\RoomDocuments;
+use OCA\OwnTalkExtensions\Db\StickerPayloads;
 use OCA\OwnTalkExtensions\Exception\AccessException;
 use OCA\OwnTalkExtensions\Service\AccessPolicy;
 use OCA\OwnTalkExtensions\Service\PersonalRoomDocuments;
@@ -13,6 +14,7 @@ use OCA\OwnTalkExtensions\Service\PhotoFileAccess;
 use OCA\OwnTalkExtensions\Service\PhotoNotes;
 use OCA\OwnTalkExtensions\Service\RoomAccess;
 use OCA\OwnTalkExtensions\Service\RoomAccessContext;
+use OCA\OwnTalkExtensions\Service\StickerLayers;
 use OCA\OwnTalkExtensions\Service\StickerPlacements;
 use OCA\OwnTalkExtensions\Service\TalkOcsClient;
 use OCP\Files\File;
@@ -104,7 +106,8 @@ final class StickerPlacementsTest extends TestCase {
 			return new RoomAccessContext($room, true, $role, 2, 3, $this->canChat ? 128 : 0, federated: $this->federated);
 		});
 		$this->api = new RoomDocumentController($request, $users, $rooms, $talk, new AccessPolicy(),
-			new PersonalRoomDocuments($docs), new PhotoNotes($docs, $files), new StickerPlacements($docs, $talk, $files));
+			new PersonalRoomDocuments($docs), new PhotoNotes($docs, $files), new StickerPlacements($docs, $talk, $files),
+			new StickerLayers($docs, $this->createStub(StickerPayloads::class), $talk));
 	}
 
 	private function put(int $messageId = 20, int $targetId = 10, mixed $x = 0.4): \OCP\AppFramework\Http\DataResponse {
@@ -155,6 +158,43 @@ final class StickerPlacementsTest extends TestCase {
 		self::assertSame(404, $this->api->stickerPlacements('room-a', '10')->getStatus());
 		self::assertSame(404, $this->put()->getStatus());
 		self::assertSame(404, $this->api->deleteSticker('room-a', 20, 10)->getStatus());
+	}
+
+	public function testDirectLayersCheckFreshChatPermissionsAndTargetVisibilityForEveryRequest(): void {
+		$id = 'c75a772b-db99-4542-86aa-1d504222f46d';
+		$place = fn () => $this->api->putStickerLayer('room-a', '10', $id, hash('sha256', $this->bytes),
+			base64_encode($this->bytes), 0.2, 0.4, 0.5, 30);
+		$move = fn () => $this->api->moveStickerLayer('room-a', '10', $id, 0.4, 0.4, 0.5, 30);
+		$erase = fn () => $this->api->deleteStickerLayer('room-a', '10', $id);
+		$list = fn () => $this->api->stickerLayers('room-a', '10');
+		$image = fn () => $this->api->stickerLayerImage('room-a', '10', $id);
+		self::assertSame(200, $place()->getStatus());
+		self::assertSame([['room-a', 10]], $this->contextRequests);
+		$this->canChat = false;
+		self::assertFalse($list()->getData()['items'][0]['canEdit']);
+		self::assertSame(200, $image()->getStatus());
+		foreach ([$place, $move, $erase] as $action) {
+			self::assertSame(403, $action()->getStatus());
+		}
+		$this->canChat = true;
+		$this->userId = 'reader';
+		self::assertFalse($list()->getData()['items'][0]['canEdit']);
+		self::assertSame(403, $move()->getStatus());
+		self::assertSame(403, $erase()->getStatus());
+		$this->userId = 'sender';
+		$this->messages['room-a'][10]['deleted'] = true;
+		self::assertSame([], $list()->getData()['items']);
+		foreach ([$image, $place, $move, $erase] as $action) {
+			self::assertSame(404, $action()->getStatus());
+		}
+		$this->federated = true;
+		foreach ([$list, $image, $place, $move, $erase] as $action) {
+			self::assertSame(403, $action()->getStatus());
+		}
+		$this->member = false;
+		foreach ([$list, $image, $place, $move, $erase] as $action) {
+			self::assertSame(404, $action()->getStatus());
+		}
 	}
 
 	public function testUnrelatedRepliesAmbiguousFilesAndMislabelledImagesCannotBePlaced(): void {

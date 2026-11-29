@@ -15,8 +15,8 @@ use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
 
 final class StickerPlacements {
-	public const MAX_TARGETS = 25;
-	public const MAX_PER_TARGET = 12;
+	public const MAX_TARGETS = StickerGeometry::MAX_TARGETS;
+	public const MAX_PER_TARGET = StickerGeometry::MAX_PER_TARGET;
 
 	private const MAX_BYTES = 2 * 1024 * 1024;
 	private const MAX_EDGE = 1024;
@@ -30,7 +30,7 @@ final class StickerPlacements {
 
 	public function list(string $owner, string $auth, string $room, mixed $targetIds, bool $canWrite): array {
 		$items = [];
-		foreach ($this->targets($targetIds) as $targetId) {
+		foreach (StickerGeometry::targets($targetIds) as $targetId) {
 			$placements = $this->documents->read($this->scope($room, $targetId));
 			if ($placements === []) {
 				continue;
@@ -70,10 +70,7 @@ final class StickerPlacements {
 	public function place(string $owner, string $auth, string $room, mixed $messageId, mixed $targetId,
 		mixed $x, mixed $y, mixed $scale, mixed $rotation): array {
 		[$messageId, $targetId] = $this->placementIds($messageId, $targetId);
-		$x = $this->number($x, 0, 1);
-		$y = $this->number($y, 0, 1);
-		$scale = $this->number($scale, 0.05, 1);
-		$rotation = $this->number($rotation, -180, 180);
+		$geometry = StickerGeometry::position($x, $y, $scale, $rotation);
 		$this->talk->visibleMessage($room, $targetId, $auth);
 		[$author, $fileId] = $this->imageReply($room, $auth, $messageId, $targetId);
 		if ($author !== $owner) {
@@ -82,7 +79,7 @@ final class StickerPlacements {
 
 		[$file, $filePath, $etag] = $this->imageFile($owner, $fileId);
 		$this->verifyImage($file);
-		$entry = compact('messageId', 'targetId', 'fileId', 'x', 'y', 'scale', 'rotation', 'author', 'etag');
+		$entry = compact('messageId', 'targetId', 'fileId') + $geometry + compact('author', 'etag');
 		$scope = $this->scope($room, $targetId);
 		$current = $this->documents->read($scope);
 		$vacant = null;
@@ -136,51 +133,14 @@ final class StickerPlacements {
 		return new \stdClass();
 	}
 
-	/** @return list<int> */
-	private function targets(mixed $targetIds): array {
-		if ($targetIds === '') {
-			return [];
-		}
-		if (!is_string($targetIds) || strlen($targetIds) > 20 * self::MAX_TARGETS) {
-			throw new RoomToolException(400);
-		}
-		$values = explode(',', $targetIds, self::MAX_TARGETS + 1);
-		if (count($values) > self::MAX_TARGETS) {
-			throw new RoomToolException(400);
-		}
-		$ids = [];
-		foreach ($values as $value) {
-			$id = $this->positiveId($value);
-			$ids[$id] = $id;
-		}
-		return array_values($ids);
-	}
-
 	/** @return array{int, int} */
 	private function placementIds(mixed $messageId, mixed $targetId): array {
-		$messageId = $this->positiveId($messageId);
-		$targetId = $this->positiveId($targetId);
+		$messageId = StickerGeometry::positiveId($messageId);
+		$targetId = StickerGeometry::positiveId($targetId);
 		if ($messageId === $targetId) {
 			throw new RoomToolException(400);
 		}
 		return [$messageId, $targetId];
-	}
-
-	private function positiveId(mixed $value): int {
-		$id = (is_int($value) || is_string($value))
-			? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
-			: false;
-		if ($id === false || (string)$id !== (string)$value) {
-			throw new RoomToolException(400);
-		}
-		return $id;
-	}
-
-	private function number(mixed $value, float $min, float $max): float {
-		if (!(is_int($value) || is_float($value)) || !is_finite($value) || $value < $min || $value > $max) {
-			throw new RoomToolException(400);
-		}
-		return $value;
 	}
 
 	private function scope(string $room, int $targetId): string {

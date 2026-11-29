@@ -3,6 +3,10 @@
 All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.10.0 - 2026-11-29
+
+- Place a PNG or an animated PNG directly on a Talk message. Members can see the original image, and its author can move or remove it.
+
 ## 0.9.0 - 2026-11-29
 
 - Sync private PNG and animated PNG sticker collections across devices signed in to one account.
@@ -30,7 +34,7 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - After every change the app signals all users of the conversation through the
   `notify_push` app, when it is installed: the frame
-  `owntalk_room_settings {"token":"…","revision":n}` lets OwnTalk read the new
+  `owntalk_room_settings {"token":"â€¦","revision":n}` lets OwnTalk read the new
   settings at once instead of on its next poll. The capability lists
   `signal.notifyPush` when the signal is available.
 
