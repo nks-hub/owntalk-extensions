@@ -57,14 +57,17 @@ final class StickerLibrary {
 		}
 	}
 
-	public function put(string $owner, string $id, string $encoded): array {
+	public function put(string $owner, string $id, string $encoded, ?string $operationId = null): array {
 		$this->checkId($id);
+		if ($operationId !== null) {
+			PersonalRoomDocuments::uuid($operationId);
+		}
 		$bytes = StickerImage::decode($id, $encoded);
 		$size = strlen($bytes);
 		$scope = $this->scope($owner);
 		// The index lock serializes quota checks with inserts/deletes on all
 		// devices. The bytes and the index commit in the same DB transaction.
-		$this->documents->change($scope, $owner, null, [], function (array $index) use ($scope, $id, $size, $bytes) {
+		$after = $this->documents->change($scope, $owner, $operationId, ['put', $id], function (array $index) use ($scope, $id, $size, $bytes) {
 			if (isset($index[$id])) {
 				return $index;
 			}
@@ -80,20 +83,27 @@ final class StickerLibrary {
 			$index[$id] = $size;
 			return $index;
 		});
-		return ['id' => $id, 'size' => $size];
+		$result = ['id' => $id, 'size' => $size];
+		if ($operationId !== null) {
+			$result['saved'] = isset($after[$id]);
+		}
+		return $result;
 	}
 
-	public function remove(string $owner, string $id): object {
+	public function remove(string $owner, string $id, ?string $operationId = null): array|object {
 		$this->checkId($id);
 		$scope = $this->scope($owner);
-		$this->documents->change($scope, $owner, null, [], function (array $index) use ($scope, $id) {
+		if ($operationId !== null) {
+			PersonalRoomDocuments::uuid($operationId);
+		}
+		$after = $this->documents->change($scope, $owner, $operationId, ['delete', $id], function (array $index) use ($scope, $id) {
 			$q = $this->db->getQueryBuilder();
 			$q->delete(self::TABLE)->where($q->expr()->eq('owner_key', $q->createNamedParameter($scope)))
 				->andWhere($q->expr()->eq('digest', $q->createNamedParameter($id)))->executeStatement();
 			unset($index[$id]);
 			return $index;
 		});
-		return new \stdClass();
+		return $operationId === null ? new \stdClass() : ['saved' => isset($after[$id])];
 	}
 
 	public function purgeOwner(string $owner): void {

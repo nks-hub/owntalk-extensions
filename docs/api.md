@@ -358,3 +358,9 @@ A file may contain at most 2 MiB. Static PNGs allow 1024 pixels per side.
 Animations allow 512 pixels per side and 32 frames. Invalid images and digest
 mismatches return 422. Each account can store 96 files and 32 MiB in total.
 Exceeding a byte or collection limit returns 413.
+
+To retry across lost responses, pass an `operationId` UUID in the PUT body
+or DELETE query. PUT then returns `{id,size,saved}`, including the size of the
+submitted file. DELETE returns `{saved}`. Replaying an operation returns
+the current membership without changing it again. Each new user action uses
+a fresh UUID. Reusing a UUID for a different action or file returns 409.

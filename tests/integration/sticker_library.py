@@ -9,6 +9,7 @@ import hashlib
 import struct
 from urllib.parse import quote
 import zlib
+from uuid import uuid4
 
 from acl_test import ADMIN, EXT, call, new_user, png
 from sticker_placements import status
@@ -61,6 +62,25 @@ def exercise(owner, peer):
     actual = status(call("GET", STICKERS, owner), 200, "Both files remain")
     assert {m["id"]: m["size"] for m in actual["items"]} == saved
     assert status(call("GET", STICKERS, peer), 200, "Other collection is empty") == {"items": []}
+    # The response to a write was lost. Another device changed the same item
+    # before the first device retried. Replaying an acknowledged UUID reads
+    # the current state without applying the old operation again.
+    image = png(2, 3)
+    digest = hashlib.sha256(image).hexdigest()
+    path = STICKERS + "/" + digest
+    old, remove, newer = [str(uuid4()) for _ in range(3)]
+    put = {"png": base64.b64encode(image).decode(), "operationId": old}
+    deleted = path + "?operationId=" + remove
+    assert status(call("PUT", path, owner, put), 200, "First device saves")["saved"] is True
+    assert status(call("DELETE", deleted, owner), 200, "Second device removes") == {"saved": False}
+    assert status(call("PUT", path, owner, put), 200, "Retry after removal") == {
+        "id": digest, "size": len(image), "saved": False}
+    status(call("GET", path, owner), 404, "Old save leaves file removed")
+    put["operationId"] = newer
+    assert status(call("PUT", path, owner, put), 200, "New save")["saved"] is True
+    assert status(call("DELETE", deleted, owner), 200, "Old removal retry after save") == {"saved": True}
+    status(call("DELETE", path + "?operationId=" + newer, owner), 409, "Conflicting reuse of a write UUID")
+    status(call("DELETE", path, owner), 200, "Clean up replay test")
     for image, code in [(padded(LIMIT + 1), 413), (b"not an image", 422)]:
         digest = hashlib.sha256(image).hexdigest()
         status(call("PUT", STICKERS + "/" + digest, owner, {"png": base64.b64encode(image).decode()}),

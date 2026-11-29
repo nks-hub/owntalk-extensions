@@ -57,14 +57,14 @@ final class StickerLibraryController extends OCSController {
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 120, period: 60)]
 	#[ApiRoute(verb: 'PUT', url: '/api/v1/personal/stickers/{id}')]
-	public function save(string $id, string $png): DataResponse {
-		return $this->personal(fn ($owner) => $this->stickers->put($owner, $id, $png));
+	public function save(string $id, string $png, ?string $operationId = null): DataResponse {
+		return $this->personal(fn ($owner) => $this->stickers->put($owner, $id, $png, $operationId));
 	}
 
 	#[NoAdminRequired]
 	#[UserRateLimit(limit: 120, period: 60)]
 	#[ApiRoute(verb: 'DELETE', url: '/api/v1/personal/stickers/{id}')]
-	public function remove(string $id): DataResponse {
-		return $this->personal(fn ($owner) => $this->stickers->remove($owner, $id));
+	public function remove(string $id, ?string $operationId = null): DataResponse {
+		return $this->personal(fn ($owner) => $this->stickers->remove($owner, $id, $operationId));
 	}
 }
