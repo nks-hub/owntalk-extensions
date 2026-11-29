@@ -47,8 +47,11 @@ final class StickerPlacements {
 			foreach ($placements as $placement) {
 				try {
 					[$author, $fileId] = $this->imageReply($room, $auth, $placement['messageId'], $targetId);
-					if ($placement['author'] !== $author || $placement['fileId'] !== $fileId ||
-						$placement['etag'] !== $this->imageFile($owner, $fileId)->getEtag()) {
+					if ($placement['author'] !== $author || $placement['fileId'] !== $fileId) {
+						continue;
+					}
+					[, $filePath, $etag] = $this->imageFile($owner, $fileId);
+					if ($placement['etag'] !== $etag) {
 						continue;
 					}
 				} catch (AccessException|RoomToolException $e) {
@@ -58,7 +61,7 @@ final class StickerPlacements {
 					}
 					continue;
 				}
-				$items[] = $this->expose($placement, $canWrite && $author === $owner);
+				$items[] = $this->expose($placement, $filePath, $canWrite && $author === $owner);
 			}
 		}
 		return ['items' => $items];
@@ -77,7 +80,8 @@ final class StickerPlacements {
 			throw new RoomToolException(403);
 		}
 
-		$etag = $this->verifyImage($this->imageFile($owner, $fileId));
+		[$file, $filePath, $etag] = $this->imageFile($owner, $fileId);
+		$this->verifyImage($file);
 		$entry = compact('messageId', 'targetId', 'fileId', 'x', 'y', 'scale', 'rotation', 'author', 'etag');
 		$this->documents->change($this->scope($room, $targetId), null, null, [], static function ($placements) use ($entry, $messageId, $owner) {
 			$existing = $placements[$messageId] ?? null;
@@ -90,7 +94,7 @@ final class StickerPlacements {
 			$placements[$messageId] = $entry;
 			return $placements;
 		});
-		return $this->expose($entry, true);
+		return $this->expose($entry, $filePath, true);
 	}
 
 	public function remove(string $owner, string $room, mixed $messageId, mixed $targetId): object {
@@ -161,9 +165,9 @@ final class StickerPlacements {
 		return RoomDocuments::key('stickers', $room, (string)$targetId);
 	}
 
-	private function expose(array $placement, bool $canEdit): array {
+	private function expose(array $placement, string $filePath, bool $canEdit): array {
 		unset($placement['author'], $placement['etag']);
-		return $placement + ['canEdit' => $canEdit];
+		return $placement + ['filePath' => $filePath, 'canEdit' => $canEdit];
 	}
 
 	/** @return array{string, int} */
@@ -194,12 +198,16 @@ final class StickerPlacements {
 		return [$author, $id];
 	}
 
-	private function imageFile(string $owner, int $id): File {
+	/** @return array{File, string, string} */
+	private function imageFile(string $owner, int $id): array {
 		try {
 			$file = $this->files->forUser($owner, $id);
-			if ($file instanceof File && $file->isReadable() && in_array($file->getMimetype(), self::IMAGE_TYPES, true)
-				&& $file->getEtag() !== '') {
-				return $file;
+			if ($file instanceof File && $file->isReadable() && in_array($file->getMimetype(), self::IMAGE_TYPES, true)) {
+				$etag = $file->getEtag();
+				$path = $this->files->relativePathForUser($owner, $file);
+				if (is_string($etag) && $etag !== '' && $path !== null) {
+					return [$file, $path, $etag];
+				}
 			}
 		} catch (NotFoundException|NotPermittedException) {
 			// A withdrawn share and a missing file have the same visibility.
@@ -207,11 +215,10 @@ final class StickerPlacements {
 		throw new RoomToolException(404);
 	}
 
-	private function verifyImage(File $file): string {
+	private function verifyImage(File $file): void {
 		if (!function_exists('imagecreatefromstring')) {
 			throw new RoomToolException(503);
 		}
-		$etag = $file->getEtag();
 		try {
 			if ($file->getSize() > BackgroundImageService::MAX_BYTES) {
 				throw new RoomToolException(422);
@@ -236,6 +243,5 @@ final class StickerPlacements {
 			|| $info[0] > intdiv(self::MAX_PIXELS, $info[1]) || @imagecreatefromstring($bytes) === false) {
 			throw new RoomToolException(422);
 		}
-		return $etag;
 	}
 }

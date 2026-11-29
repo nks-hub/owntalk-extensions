@@ -81,6 +81,8 @@ final class StickerPlacementsTest extends TestCase {
 		});
 		$files = $this->createStub(PhotoFileAccess::class);
 		$files->method('forUser')->willReturnCallback(fn ($uid, $id) => $uid === $this->userId && $id === 42 ? $file : null);
+		$files->method('relativePathForUser')->willReturnCallback(fn ($uid) =>
+			$uid === 'sender' ? 'Originals/sticker.png' : 'Talk/sticker.png');
 
 		$request = $this->createStub(IRequest::class);
 		$request->method('getHeader')->willReturn('Bearer fixture');
@@ -110,8 +112,9 @@ final class StickerPlacementsTest extends TestCase {
 		self::assertSame(200, $created->getStatus());
 		self::assertSame([
 			'messageId' => 20, 'targetId' => 10, 'fileId' => 42, 'x' => 0.4, 'y' => 0.6,
-			'scale' => 0.3, 'rotation' => -20.0, 'canEdit' => true,
+			'scale' => 0.3, 'rotation' => -20.0, 'filePath' => 'Originals/sticker.png', 'canEdit' => true,
 		], $created->getData());
+		self::assertArrayNotHasKey('filePath', $this->documents[RoomDocuments::key('stickers', 'room-a', '10')][20]);
 		self::assertSame(0.7, $this->put(x: 0.7)->getData()['x']);
 		self::assertSame(0.7, $this->put(x: 0.7)->getData()['x']);
 
@@ -119,6 +122,7 @@ final class StickerPlacementsTest extends TestCase {
 		$list = $this->api->stickerPlacements('room-a', '10,11,10')->getData()['items'];
 		self::assertCount(1, $list);
 		self::assertSame(0.7, $list[0]['x']);
+		self::assertSame('Talk/sticker.png', $list[0]['filePath']);
 		self::assertFalse($list[0]['canEdit']);
 		self::assertSame(403, $this->put()->getStatus());
 		self::assertSame(403, $this->api->deleteSticker('room-a', 20, 10)->getStatus());

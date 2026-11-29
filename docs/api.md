@@ -325,13 +325,15 @@ The reply author can create or move a sticker. The reply must contain one
 readable PNG, JPEG, GIF or WebP image. The server decodes the image to verify
 it. The attachment limits are 10 MiB and 8 million pixels. Each target
 holds up to 12 placements. Files above the limits and a full target return
-`422`. PUT returns `{messageId,targetId,fileId,x,y,scale,rotation,canEdit}`.
+`422`. PUT returns `{messageId,targetId,fileId,filePath,x,y,scale,rotation,canEdit}`.
 
 GET `/room/{token}/stickers?targetIds=12,34` returns `{items:[...]}`.
 A request accepts up to 25 target IDs. `canEdit` tells the current caller
 whether they may move or remove the sticker. A deleted or inaccessible
 message, a withdrawn share, or a changed file version hides the placement.
-Clients load the image through the same Talk reply attachment.
+`filePath` is the file's relative path in the caller's own Files, for example
+`Talk/sticker.png`. Encode each path segment when building a request for
+`/remote.php/dav/files/{callerUserId}/{filePath}` to load the original image.
 
 The author can remove a placement with DELETE
 `/room/{token}/sticker/{messageId}?targetId=12`. It returns `{}`.

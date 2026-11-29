@@ -20,11 +20,18 @@ def status(result, expected, step):
     return data
 
 
+def dav_path(account, file_path):
+    segments = [account[0], *file_path.split("/")]
+    return "/remote.php/dav/files/" + "/".join(quote(segment, safe="") for segment in segments)
+
+
 def image_reply(owner, token, target):
-    filename = "sticker-qa.png"
-    path = f"/remote.php/dav/files/{quote(owner[0], safe='')}/{filename}"
+    folder = "Sticker originals"
+    filename = folder + "/sticker č. 1.png"
+    status(call("MKCOL", dav_path(owner, folder), owner, raw_response=True), 201, "DAV original folder")
     image = png(4, 3)
-    status(call("PUT", path, owner, image, {"Content-Type": "image/png"}, raw_response=True), 201, "DAV image upload")
+    status(call("PUT", dav_path(owner, filename), owner, image, {"Content-Type": "image/png"}, raw_response=True),
+           201, "DAV image upload")
     metadata = json.dumps({"messageType": "comment", "caption": "Sticker image", "replyTo": target})
     share = status(call("POST", "/ocs/v2.php/apps/files_sharing/api/v1/shares", owner,
                         {"shareType": 10, "shareWith": token, "path": "/" + filename, "talkMetaData": metadata}),
@@ -38,7 +45,7 @@ def image_reply(owner, token, target):
     ))
     assert reply["actorType"] == "users" and reply["actorId"] == owner[0]
     assert reply["parent"]["id"] == target and reply["token"] == token
-    return reply["id"], file_id
+    return reply["id"], file_id, filename, image
 
 
 def main():
@@ -61,7 +68,7 @@ def main():
                        (200, 201), "Talk target")["id"]
         wrong = status(call("POST", f"{CHAT}/{token}", author, {"message": "Other sticker target"}),
                        (200, 201), "Talk unrelated target")["id"]
-        source, file_id = image_reply(author, token, first)
+        source, file_id, original_path, original_bytes = image_reply(author, token, first)
         path = f"{EXT}/room/{token}/sticker/{source}"
         nearby = f"{EXT}/room/{token}/stickers?targetIds={first},{wrong}"
         delete = f"{path}?targetId={first}"
@@ -69,9 +76,15 @@ def main():
 
         status(call("PUT", path, author, {**geometry, "targetId": wrong}), 404, "Wrong reply target")
         placed = status(call("PUT", path, author, geometry), 200, "Author placement")
-        assert placed == {**geometry, "messageId": source, "fileId": file_id, "canEdit": True}
+        assert placed == {**geometry, "messageId": source, "fileId": file_id, "filePath": original_path, "canEdit": True}
         read = status(call("GET", nearby, reader), 200, "Second participant reads placement")
-        assert read == {"items": [{**placed, "canEdit": False}]}, "Recipient did not read the expected overlay"
+        assert len(read["items"]) == 1, "Recipient did not read the expected overlay"
+        reader_placement = read["items"][0]
+        reader_path = reader_placement["filePath"]
+        assert not reader_path.startswith("/") and reader_path != original_path
+        assert reader_placement == {**placed, "filePath": reader_path, "canEdit": False}
+        received = status(call("GET", dav_path(reader, reader_path), reader, raw_response=True), 200, "Recipient DAV original")
+        assert received == original_bytes, "Recipient did not download the original sticker bytes"
         status(call("PUT", path, reader, {**geometry, "x": 0.8}), 403, "Other moderator cannot move sticker")
         status(call("DELETE", delete, reader), 403, "Other moderator cannot remove sticker")
         status(call("GET", nearby, outsider), 404, "Outsider cannot list stickers")
@@ -82,7 +95,7 @@ def main():
         status(call("DELETE", f"{CHAT}/{token}/{source}", author), (200, 204), "Delete original Talk attachment message")
         assert status(call("GET", nearby, reader), 200, "Source deletion hides placement") == {"items": []}
         status(call("DELETE", delete, author), 200, "Author clears hidden placement")
-        print("PASS actual PNG reply, two-member visibility, author ACL, deletion and source visibility")
+        print("PASS actual PNG reply, two-member visibility, reader-relative DAV bytes, author ACL and deletion")
     finally:
         if token is not None:
             status(call("DELETE", f"{TALK}/room/{token}", accounts[0]), 200, "Delete test room")
