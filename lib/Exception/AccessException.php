@@ -16,7 +16,7 @@ final class AccessException extends \Exception {
 	public const TALK_UNAVAILABLE = 'talk_unavailable';
 	public const TALK_INCOMPATIBLE = 'talk_incompatible';
 
-	public function __construct(public readonly string $reason) {
+	public function __construct(public readonly string $reason, public readonly bool $deletedMessage = false) {
 		parent::__construct($reason);
 	}
 

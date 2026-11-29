@@ -18,8 +18,8 @@ final class StickerPlacements {
 	public const MAX_TARGETS = 25;
 	public const MAX_PER_TARGET = 12;
 
-	private const MAX_PIXELS = 8_000_000;
-	private const IMAGE_TYPES = ['image/gif', 'image/jpeg', 'image/png', 'image/webp'];
+	private const MAX_BYTES = 2 * 1024 * 1024;
+	private const MAX_EDGE = 1024;
 
 	public function __construct(
 		private RoomDocuments $documents,
@@ -83,7 +83,29 @@ final class StickerPlacements {
 		[$file, $filePath, $etag] = $this->imageFile($owner, $fileId);
 		$this->verifyImage($file);
 		$entry = compact('messageId', 'targetId', 'fileId', 'x', 'y', 'scale', 'rotation', 'author', 'etag');
-		$this->documents->change($this->scope($room, $targetId), null, null, [], static function ($placements) use ($entry, $messageId, $owner) {
+		$scope = $this->scope($room, $targetId);
+		$current = $this->documents->read($scope);
+		$vacant = null;
+		if (!isset($current[$messageId]) && count($current) >= self::MAX_PER_TARGET) {
+			// Losing the reader's access to a share does not remove another member's sticker.
+			foreach ($current as $placement) {
+				try {
+					$this->talk->visibleMessage($room, $placement['messageId'], $auth);
+				} catch (AccessException $e) {
+					if ($e->deletedMessage) {
+						$vacant = $placement['messageId'];
+						break;
+					}
+					if ($e->reason !== AccessException::NOT_FOUND) {
+						throw $e;
+					}
+				}
+			}
+		}
+		$this->documents->change($scope, null, null, [], static function ($placements) use ($entry, $messageId, $owner, $vacant) {
+			if ($vacant !== null) {
+				unset($placements[$vacant]);
+			}
 			$existing = $placements[$messageId] ?? null;
 			if ($existing !== null && $existing['author'] !== $owner) {
 				throw new RoomToolException(403);
@@ -202,7 +224,7 @@ final class StickerPlacements {
 	private function imageFile(string $owner, int $id): array {
 		try {
 			$file = $this->files->forUser($owner, $id);
-			if ($file instanceof File && $file->isReadable() && in_array($file->getMimetype(), self::IMAGE_TYPES, true)) {
+			if ($file instanceof File && $file->isReadable() && $file->getMimetype() === 'image/png') {
 				$etag = $file->getEtag();
 				$path = $this->files->relativePathForUser($owner, $file);
 				if (is_string($etag) && $etag !== '' && $path !== null) {
@@ -220,7 +242,7 @@ final class StickerPlacements {
 			throw new RoomToolException(503);
 		}
 		try {
-			if ($file->getSize() > BackgroundImageService::MAX_BYTES) {
+			if ($file->getSize() > self::MAX_BYTES) {
 				throw new RoomToolException(422);
 			}
 			$stream = $file->fopen('r');
@@ -228,19 +250,19 @@ final class StickerPlacements {
 				throw new RoomToolException(404);
 			}
 			try {
-				$bytes = stream_get_contents($stream, BackgroundImageService::MAX_BYTES + 1);
+				$bytes = stream_get_contents($stream, self::MAX_BYTES + 1);
 			} finally {
 				fclose($stream);
 			}
 		} catch (NotFoundException|NotPermittedException) {
 			throw new RoomToolException(404);
 		}
-		if (!is_string($bytes) || $bytes === '' || strlen($bytes) > BackgroundImageService::MAX_BYTES) {
+		if (!is_string($bytes) || $bytes === '' || strlen($bytes) > self::MAX_BYTES) {
 			throw new RoomToolException(422);
 		}
 		$info = @getimagesizefromstring($bytes);
 		if ($info === false || $info['mime'] !== $file->getMimetype() || $info[0] < 1 || $info[1] < 1
-			|| $info[0] > intdiv(self::MAX_PIXELS, $info[1]) || @imagecreatefromstring($bytes) === false) {
+			|| $info[0] > self::MAX_EDGE || $info[1] > self::MAX_EDGE || @imagecreatefromstring($bytes) === false) {
 			throw new RoomToolException(422);
 		}
 	}

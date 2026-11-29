@@ -162,8 +162,10 @@ class TalkOcsClient {
 				throw new \UnexpectedValueException();
 			}
 			foreach ($list as $message) {
-				if (is_array($message) && ($message['id'] ?? null) === $id && ($message['token'] ?? null) === $token
-					&& empty($message['deleted']) && ($message['messageType'] ?? '') !== 'comment_deleted') {
+				if (is_array($message) && ($message['id'] ?? null) === $id && ($message['token'] ?? null) === $token) {
+					if (!empty($message['deleted']) || ($message['messageType'] ?? '') === 'comment_deleted') {
+						throw new AccessException(AccessException::NOT_FOUND, deletedMessage: true);
+					}
 					return $message;
 				}
 			}

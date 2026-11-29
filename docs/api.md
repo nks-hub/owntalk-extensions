@@ -322,9 +322,9 @@ target width, from 0.05 to 1. `rotation` is in degrees from -180 to 180.
 Use a finite JSON number for each value.
 
 The reply author can create or move a sticker. The reply must contain one
-readable PNG, JPEG, GIF or WebP image. The server decodes the image to verify
-it. The attachment limits are 10 MiB and 8 million pixels. Each target
-holds up to 12 placements. Files above the limits and a full target return
+readable PNG. The server checks its contents and dimensions. The limit is
+2 MiB and 1024 pixels per side. Each target holds up to 12 placements.
+A deleted sticker reply frees its slot once Talk confirms the deletion. Files above the limits and a full target return
 `422`. PUT returns `{messageId,targetId,fileId,filePath,x,y,scale,rotation,canEdit}`.
 
 GET `/room/{token}/stickers?targetIds=12,34` returns `{items:[...]}`.

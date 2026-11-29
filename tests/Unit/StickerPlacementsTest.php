@@ -65,7 +65,11 @@ final class StickerPlacementsTest extends TestCase {
 		$talk->method('visibleMessage')->willReturnCallback(function ($room, $id, $auth) {
 			self::assertSame('Bearer fixture', $auth);
 			$this->contextRequests[] = [$room, $id];
-			return $this->messages[$room][$id] ?? throw new AccessException(AccessException::NOT_FOUND);
+			$message = $this->messages[$room][$id] ?? throw new AccessException(AccessException::NOT_FOUND);
+			if (!empty($message['deleted'])) {
+				throw new AccessException(AccessException::NOT_FOUND, deletedMessage: true);
+			}
+			return $message;
 		});
 
 		$file = $this->createStub(File::class);
@@ -171,6 +175,19 @@ final class StickerPlacementsTest extends TestCase {
 		self::assertSame([], $this->documents);
 	}
 
+	public function testOnlyPngFilesThatClientsCanDisplayAreAccepted(): void {
+		$this->mime = 'image/jpeg';
+		self::assertSame(404, $this->put()->getStatus());
+		$this->mime = 'image/png';
+		$wide = imagecreatetruecolor(1025, 1);
+		ob_start();
+		imagepng($wide);
+		$this->bytes = ob_get_clean();
+		self::assertSame(422, $this->put()->getStatus());
+		$this->bytes = str_repeat('a', 2097153);
+		self::assertSame(422, $this->put()->getStatus());
+	}
+
 	public function testDeletedMessagesAndWithdrawnOrChangedFilesRemoveTheOverlayFromReads(): void {
 		self::assertSame(200, $this->put()->getStatus());
 
@@ -216,5 +233,13 @@ final class StickerPlacementsTest extends TestCase {
 		self::assertSame(422, $this->put(50)->getStatus());
 		self::assertSame(200, $this->put(20, 10, 0.8)->getStatus());
 		self::assertCount(StickerPlacements::MAX_PER_TARGET, $this->api->stickerPlacements('room-a', '10')->getData()['items']);
+		unset($this->messages['room-a'][21]);
+		self::assertSame(422, $this->put(50)->getStatus());
+		$this->messages['room-a'][22]['deleted'] = true;
+		self::assertSame(200, $this->put(50)->getStatus());
+		$stored = reset($this->documents);
+		self::assertArrayHasKey(21, $stored);
+		self::assertArrayNotHasKey(22, $stored);
+		self::assertArrayHasKey(50, $stored);
 	}
 }

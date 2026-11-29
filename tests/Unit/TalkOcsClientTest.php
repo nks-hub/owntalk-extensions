@@ -107,7 +107,16 @@ final class TalkOcsClientTest extends TestCase {
 				self::fail('Talk did not return a visible matching message');
 			} catch (AccessException $e) {
 				self::assertSame(404, $e->httpStatus());
+				self::assertFalse($e->deletedMessage);
 			}
+		}
+		try {
+			$this->client('https://cloud.example', 200, [['messageType' => 'comment_deleted'] + $message])
+				->visibleMessage('room1', 16, 'Bearer abc');
+			self::fail('The deleted comment must remain hidden');
+		} catch (AccessException $e) {
+			self::assertSame(404, $e->httpStatus());
+			self::assertTrue($e->deletedMessage);
 		}
 	}
 }
