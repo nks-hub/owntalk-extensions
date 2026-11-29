@@ -156,7 +156,8 @@ try {
 		new \OC\Core\Migrations\Version29000Date20231213104850()] as $step) {
 		$step->changeSchema(new NullOutput(), fn () => $core, []);
 	}
-	$connection->createSchemaManager()->createTable($core->getTable('comments'));
+	$commentsTable = $core->getWrappedSchema()->getTable($connection->getPrefix() . 'comments');
+	$connection->createSchemaManager()->createTable($commentsTable);
 	$clock = Server::get(\OCP\AppFramework\Utility\ITimeFactory::class);
 	$comments = new Comments($adapter, Server::get(\Psr\Log\LoggerInterface::class), Server::get(\OCP\IConfig::class),
 		$clock, Server::get(\OCP\IEmojiHelper::class), Server::get(\OCP\IInitialStateService::class),
