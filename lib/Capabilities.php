@@ -38,6 +38,9 @@ final class Capabilities implements ICapability {
 		$roles = $this->talk->origin() !== null;
 		$features = $this->fields->features();
 		$features[] = 'personal.gifFavorites';
+		if (function_exists('imagecreatefromstring')) {
+			$features[] = 'user.stickerLibrary';
+		}
 		if ($roles) {
 			$features[] = 'chat.checklists';
 			$features[] = 'chat.unansweredReminders';

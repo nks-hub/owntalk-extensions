@@ -337,3 +337,24 @@ message, a withdrawn share, or a changed file version hides the placement.
 
 The author can remove a placement with DELETE
 `/room/{token}/sticker/{messageId}?targetId=12`. It returns `{}`.
+
+### Personal sticker collection
+
+Clients with `user.stickerLibrary` can sync private PNG and animated PNG
+stickers across devices signed in to the same account. This feature requires
+PHP GD. It works independently of message sticker placement permissions.
+
+GET `/personal/stickers` returns `{items:[{id,size}]}`. Each ID is the
+lowercase SHA-256 digest of the original file. Sizes are in bytes. GET
+`/personal/stickers/{id}` returns `{id,size,png}` with standard base64 data.
+An unknown ID returns 404. A caller cannot read another user's collection.
+
+PUT `/personal/stickers/{id}` with JSON `{png}` saves the original file and
+returns `{id,size}`. Repeating the upload uses one slot. DELETE the same path
+to remove the sticker from the caller's collection. A repeated DELETE also
+returns an empty JSON object. Removing an account erases its collection.
+
+A file may contain at most 2 MiB. Static PNGs allow 1024 pixels per side.
+Animations allow 512 pixels per side and 32 frames. Invalid images and digest
+mismatches return 422. Each account can store 96 files and 32 MiB in total.
+Exceeding a byte or collection limit returns 413.

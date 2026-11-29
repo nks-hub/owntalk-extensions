@@ -34,6 +34,7 @@ final class RoomToolsCapabilitiesTest extends TestCase {
 			$data = $cap->getCapabilities()['owntalk_extensions'];
 			self::assertSame($version, $data['version']);
 			self::assertContains('personal.gifFavorites', $data['features']);
+			self::assertSame(function_exists('imagecreatefromstring'), in_array('user.stickerLibrary', $data['features'], true));
 			self::assertSame($origin !== null && function_exists('imagecreatefromstring'),
 				in_array('chat.stickerPlacements', $data['features'], true));
 			foreach (['chat.checklists', 'chat.unansweredReminders', 'personal.draftHandoff', 'chat.photoNotes'] as $feature) {

@@ -18,6 +18,9 @@ use OCA\OwnTalkExtensions\Migration\Version6000Date20261127000000;
 use OCA\OwnTalkExtensions\Service\Checklist;
 use OCA\OwnTalkExtensions\Service\FollowupService;
 use OCA\OwnTalkExtensions\Service\RoomAccess;
+use OCA\OwnTalkExtensions\Service\StickerLibrary;
+use OCA\OwnTalkExtensions\Exception\RoomToolException;
+use OCA\OwnTalkExtensions\Migration\Version9000Date20261129000100;
 use OCP\Server;
 
 // Run with a disposable Nextcloud 34 installation or extracted server archive.
@@ -181,6 +184,48 @@ try {
 	(new Version7000Date20261127000100())->changeSchema(new NullOutput(), fn () => $schema, []);
 	$connection->migrateToSchema($schema->getWrappedSchema());
 	$docs = new RoomDocuments($adapter);
+
+	$schema = new SchemaWrapper($connection);
+	(new Version9000Date20261129000100())->changeSchema(new NullOutput(), fn () => $schema, []);
+	$connection->migrateToSchema($schema->getWrappedSchema());
+	$library = new StickerLibrary($adapter, $docs);
+	$png = imagecreatetruecolor(2, 1);
+	ob_start();
+	imagepng($png);
+	$original = ob_get_clean();
+	$putAtLimit = static function (string $owner, int $index, int $length = 0) use ($original, $library): array {
+		// A private ancillary chunk makes distinct PNGs of an exact byte size.
+		$data = str_pad((string)$index, max(1, $length - strlen($original) - 12), 'x');
+		$chunk = pack('N', strlen($data)) . 'stIk' . $data . hash('crc32b', 'stIk' . $data, true);
+		$bytes = substr($original, 0, -12) . $chunk . substr($original, -12);
+		return $library->put($owner, hash('sha256', $bytes), base64_encode($bytes));
+	};
+	foreach ([['item-limit', 96, 0], ['bytes-limit', 16, 2 * 1024 * 1024]] as [$owner, $num, $size]) {
+		for ($i = 0; $i < $num; $i++) {
+			$last = $putAtLimit($owner, $i, $size);
+		}
+		expectSame($num, count($library->list($owner)['items']));
+		expectSame($last, $putAtLimit($owner, $num - 1, $size));
+		try {
+			$putAtLimit($owner, $num);
+			throw new RuntimeException('Collection allowed another file beyond quota');
+		} catch (RoomToolException $error) {
+			expectSame(413, $error->status);
+		}
+		$library->remove($owner, $last['id']);
+		$replacement = $putAtLimit($owner, $num);
+		expectSame($num, count($library->list($owner)['items']));
+		$library->purgeOwner($owner);
+		$docs->purgeOwner($owner);
+		expectSame([], $library->list($owner)['items']);
+		try {
+			$library->get($owner, $replacement['id']);
+			throw new RuntimeException('Deleted account retained sticker bytes');
+		} catch (RoomToolException $error) {
+			expectSame(404, $error->status);
+		}
+	}
+	echo 'PASS: 96-file and 32-MiB sticker quotas, reuse at quota, erased account data.', PHP_EOL;
 	$first = new PersonalRoomDocuments($docs);
 	$second = new PersonalRoomDocuments(new RoomDocuments(new ConnectionAdapter($other)));
 	$id1 = '10000000-0000-4000-8000-000000000001';

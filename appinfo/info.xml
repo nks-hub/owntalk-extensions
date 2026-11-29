@@ -12,8 +12,8 @@
 
 Access is checked on every request against the current Talk membership through public Nextcloud interfaces. Shared checklists store hashes of checked items. Conditional reminders store the owner, conversation, message ID and deadline. The app reads relevant Talk messages to check access, checklist content and replies. It does not keep copies of Talk messages, push tokens or credentials. To read the caller's Talk role it forwards the caller's Authorization header to this Nextcloud server's own Talk API, without storing it. Settings are stored on the server and are visible to the server administrator, like Talk chat itself.
 
-Private handoff stores draft text and a reference to the quoted message when a user transfers a draft. Favorite GIFs store provider IDs and labels. Photo notes store coordinates and discussion text for a specific version of a shared file. Sticker placements store the reply and target message IDs and the overlay geometry.]]></description>
-	<version>0.8.0</version>
+Private handoff stores draft text and a reference to the quoted message when a user transfers a draft. Favorite GIFs store provider IDs and labels. Personal stickers store original PNG or APNG files for the authenticated user's devices. Photo notes store coordinates and discussion text for a specific version of a shared file. Sticker placements store the reply and target message IDs and the overlay geometry.]]></description>
+	<version>0.9.0</version>
 	<licence>agpl</licence>
 	<author homepage="https://github.com/nks-hub">NKS Hub</author>
 	<namespace>OwnTalkExtensions</namespace>

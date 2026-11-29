@@ -10,6 +10,7 @@ namespace OCA\OwnTalkExtensions\Listener;
 use OCA\OwnTalkExtensions\Db\RoomSettingsRepository;
 use OCA\OwnTalkExtensions\Db\RoomDocuments;
 use OCA\OwnTalkExtensions\Db\RoomToolsRepository;
+use OCA\OwnTalkExtensions\Service\StickerLibrary;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\User\Events\UserDeletedEvent;
@@ -25,6 +26,7 @@ final class UserDeletedListener implements IEventListener {
 		private RoomSettingsRepository $repository,
 		private RoomToolsRepository $tools,
 		private RoomDocuments $documents,
+		private StickerLibrary $stickers,
 	) {
 	}
 
@@ -32,6 +34,7 @@ final class UserDeletedListener implements IEventListener {
 		if ($event instanceof UserDeletedEvent) {
 			$this->repository->forgetWriter($event->getUser()->getUID());
 			$this->tools->purgeOwner($event->getUser()->getUID());
+			$this->stickers->purgeOwner($event->getUser()->getUID());
 			$this->documents->purgeOwner($event->getUser()->getUID());
 		}
 	}
