@@ -5,7 +5,7 @@ Base path: `/ocs/v2.php/apps/owntalk_extensions/api/v1`. Every request sends
 other Nextcloud OCS call (app password via Basic auth). Responses use the
 standard OCS envelope `{"ocs": {"meta": {...}, "data": ...}}`.
 
-This document describes 0.7.0.
+This document describes 0.8.0.
 
 ## Capability
 
@@ -14,10 +14,10 @@ is available for the user:
 
 ```json
 "owntalk_extensions": {
-  "version": "0.3.0",
+  "version": "0.8.0",
   "api": 1,
   "features": ["appearance.colors", "appearance.bubbles", "appearance.presets",
-               "appearance.image", "composer.quickEmoji"],
+               "appearance.image", "composer.quickEmoji", "chat.stickerPlacements"],
   "acl": "roles",
   "roomTypes": ["one2one", "group", "public"],
   "presets": ["aurora", "sunset", "forest", "ocean", "dots", "grid", "lavender", "peach", "mint", "nebula", "bokeh", "waves", "dunes", "topo", "stars", "confetti"],
@@ -308,3 +308,30 @@ different data returns `409`. A file replacement starts a new discussion.
 Each post allows 2,000 characters. Limits per photo version are 100 pins,
 100 replies per pin and 256 posts overall. A new post beyond a limit returns
 `422`. The discussion can still be read.
+
+### Sticker placements
+
+`chat.stickerPlacements` requires Talk role lookup and PHP GD. PUT
+`/room/{token}/sticker/{messageId}` after Talk sends an image reply. Send
+`{targetId,x,y,scale,rotation}` as JSON. `messageId` is the reply ID and
+`targetId` is its quoted message ID.
+
+`x` and `y` are the sticker centre measured from the target's top left
+as fractions from 0 to 1. `scale` is the sticker width divided by the
+target width, from 0.05 to 1. `rotation` is in degrees from -180 to 180.
+Use a finite JSON number for each value.
+
+The reply author can create or move a sticker. The reply must contain one
+readable PNG, JPEG, GIF or WebP image. The server decodes the image to verify
+it. The attachment limits are 10 MiB and 8 million pixels. Each target
+holds up to 12 placements. Files above the limits and a full target return
+`422`. PUT returns `{messageId,targetId,fileId,x,y,scale,rotation,canEdit}`.
+
+GET `/room/{token}/stickers?targetIds=12,34` returns `{items:[...]}`.
+A request accepts up to 25 target IDs. `canEdit` tells the current caller
+whether they may move or remove the sticker. A deleted or inaccessible
+message, a withdrawn share, or a changed file version hides the placement.
+Clients load the image through the same Talk reply attachment.
+
+The author can remove a placement with DELETE
+`/room/{token}/sticker/{messageId}?targetId=12`. It returns `{}`.

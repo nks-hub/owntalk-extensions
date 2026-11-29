@@ -13,6 +13,7 @@ use OCA\OwnTalkExtensions\Service\PersonalRoomDocuments;
 use OCA\OwnTalkExtensions\Service\PhotoNotes;
 use OCA\OwnTalkExtensions\Service\RoomAccess;
 use OCA\OwnTalkExtensions\Service\RoomAccessContext;
+use OCA\OwnTalkExtensions\Service\StickerPlacements;
 use OCA\OwnTalkExtensions\Service\TalkOcsClient;
 use OCP\AppFramework\Http\Attribute\ApiRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -24,7 +25,8 @@ use OCP\IUserSession;
 
 final class RoomDocumentController extends OCSController {
 	public function __construct(IRequest $request, private IUserSession $users, private RoomAccess $rooms,
-		private TalkOcsClient $talk, private AccessPolicy $policy, private PersonalRoomDocuments $personal, private PhotoNotes $photos) {
+		private TalkOcsClient $talk, private AccessPolicy $policy, private PersonalRoomDocuments $personal,
+		private PhotoNotes $photos, private StickerPlacements $stickers) {
 		parent::__construct(Application::APP_ID, $request);
 	}
 
@@ -149,6 +151,39 @@ final class RoomDocumentController extends OCSController {
 	#[ApiRoute(verb: 'DELETE', url: '/api/v1/room/{token}/drafts/{threadId}/{id}', requirements: ['threadId' => '[0-9]+'])]
 	public function deleteDraft(string $token, int $threadId, string $id): DataResponse {
 		return $this->inDraftScope($token, $threadId, fn ($owner) => $this->personal->deleteDraft($owner, $token, $threadId, $id));
+	}
+
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 60, period: 60)]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/room/{token}/stickers')]
+	public function stickerPlacements(string $token, mixed $targetIds = ''): DataResponse {
+		return $this->request($token, fn ($owner, $auth, $ctx) => $this->stickers->list(
+			$owner, $auth, $token, $targetIds, $this->policy->canEditShared($ctx, AccessPolicy::POLICY_CHAT, true)));
+	}
+
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 60, period: 60)]
+	#[ApiRoute(verb: 'PUT', url: '/api/v1/room/{token}/sticker/{messageId}', requirements: ['messageId' => '[0-9]+'])]
+	public function placeSticker(string $token, mixed $messageId, mixed $targetId = null, mixed $x = null,
+		mixed $y = null, mixed $scale = null, mixed $rotation = null): DataResponse {
+		return $this->writeSticker($token, fn ($owner, $auth) =>
+			$this->stickers->place($owner, $auth, $token, $messageId, $targetId, $x, $y, $scale, $rotation));
+	}
+
+	#[NoAdminRequired]
+	#[UserRateLimit(limit: 60, period: 60)]
+	#[ApiRoute(verb: 'DELETE', url: '/api/v1/room/{token}/sticker/{messageId}', requirements: ['messageId' => '[0-9]+'])]
+	public function deleteSticker(string $token, mixed $messageId, mixed $targetId = null): DataResponse {
+		return $this->writeSticker($token, fn ($owner) => $this->stickers->remove($owner, $token, $messageId, $targetId));
+	}
+
+	private function writeSticker(string $token, callable $write): DataResponse {
+		return $this->request($token, function ($owner, $auth, $ctx) use ($write) {
+			if (!$this->policy->canEditShared($ctx, AccessPolicy::POLICY_CHAT, true)) {
+				throw new RoomToolException(403);
+			}
+			return $write($owner, $auth);
+		});
 	}
 
 	private function photo(string $token, int $messageId, int $fileId, ?string $version, ?callable $write = null): DataResponse {

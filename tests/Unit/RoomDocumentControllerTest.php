@@ -14,6 +14,7 @@ use OCA\OwnTalkExtensions\Service\PhotoNotes;
 use OCA\OwnTalkExtensions\Service\PhotoFileAccess;
 use OCA\OwnTalkExtensions\Service\RoomAccess;
 use OCA\OwnTalkExtensions\Service\RoomAccessContext;
+use OCA\OwnTalkExtensions\Service\StickerPlacements;
 use OCA\OwnTalkExtensions\Service\TalkOcsClient;
 use OCP\Files\File;
 use OCP\IRequest;
@@ -81,7 +82,7 @@ final class RoomDocumentControllerTest extends TestCase {
 		$files = $this->createStub(PhotoFileAccess::class);
 		$files->method('forUser')->willReturnCallback(fn ($owner, $id) => $owner === $this->owner && $id === 12 ? $file : null);
 		$this->api = new RoomDocumentController($request, $users, $rooms, $talk, new AccessPolicy(),
-			new PersonalRoomDocuments($documents), new PhotoNotes($documents, $files));
+			new PersonalRoomDocuments($documents), new PhotoNotes($documents, $files), new StickerPlacements($documents, $talk, $files));
 	}
 
 	public function testFavoriteReplayAfterARemoteRemovalDoesNotRestoreTheGif(): void {

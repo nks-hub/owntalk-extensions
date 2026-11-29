@@ -1,0 +1,216 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\OwnTalkExtensions\Tests\Unit;
+
+use OCA\OwnTalkExtensions\Controller\RoomDocumentController;
+use OCA\OwnTalkExtensions\Db\RoomDocuments;
+use OCA\OwnTalkExtensions\Exception\AccessException;
+use OCA\OwnTalkExtensions\Service\AccessPolicy;
+use OCA\OwnTalkExtensions\Service\PersonalRoomDocuments;
+use OCA\OwnTalkExtensions\Service\PhotoFileAccess;
+use OCA\OwnTalkExtensions\Service\PhotoNotes;
+use OCA\OwnTalkExtensions\Service\RoomAccess;
+use OCA\OwnTalkExtensions\Service\RoomAccessContext;
+use OCA\OwnTalkExtensions\Service\StickerPlacements;
+use OCA\OwnTalkExtensions\Service\TalkOcsClient;
+use OCP\Files\File;
+use OCP\IRequest;
+use OCP\IUser;
+use OCP\IUserSession;
+use PHPUnit\Framework\TestCase;
+
+final class StickerPlacementsTest extends TestCase {
+	private RoomDocumentController $api;
+	private array $documents = [];
+	private array $messages;
+	private array $contextRequests = [];
+	private string $userId = 'sender';
+	private bool $member = true;
+	private bool $roleVerified = true;
+	private bool $canChat = true;
+	private bool $federated = false;
+	private bool $fileReadable = true;
+	private string $mime = 'image/png';
+	private string $etag = 'version1';
+	private string $bytes;
+
+	protected function setUp(): void {
+		$png = imagecreatetruecolor(2, 2);
+		ob_start();
+		imagepng($png);
+		$this->bytes = ob_get_clean();
+
+		$this->messages = ['room-a' => [
+			10 => ['id' => 10, 'token' => 'room-a'],
+			11 => ['id' => 11, 'token' => 'room-a'],
+			20 => [
+				'id' => 20,
+				'token' => 'room-a',
+				'actorType' => 'users',
+				'actorId' => 'sender',
+				'parent' => ['id' => 10, 'token' => 'room-a'],
+				'messageParameters' => ['file' => ['type' => 'file', 'id' => '42']],
+			],
+		]];
+
+		$docs = $this->createStub(RoomDocuments::class);
+		$docs->method('read')->willReturnCallback(fn ($key) => $this->documents[$key] ?? []);
+		$docs->method('change')->willReturnCallback(function ($key, $owner, $operation, $input, $apply) {
+			return $this->documents[$key] = $apply($this->documents[$key] ?? []);
+		});
+
+		$talk = $this->createStub(TalkOcsClient::class);
+		$talk->method('visibleMessage')->willReturnCallback(function ($room, $id, $auth) {
+			self::assertSame('Bearer fixture', $auth);
+			$this->contextRequests[] = [$room, $id];
+			return $this->messages[$room][$id] ?? throw new AccessException(AccessException::NOT_FOUND);
+		});
+
+		$file = $this->createStub(File::class);
+		$file->method('isReadable')->willReturnCallback(fn () => $this->fileReadable);
+		$file->method('getMimetype')->willReturnCallback(fn () => $this->mime);
+		$file->method('getEtag')->willReturnCallback(fn () => $this->etag);
+		$file->method('getSize')->willReturnCallback(fn () => strlen($this->bytes));
+		$file->method('fopen')->willReturnCallback(function () {
+			$stream = fopen('php://temp', 'w+');
+			fwrite($stream, $this->bytes);
+			rewind($stream);
+			return $stream;
+		});
+		$files = $this->createStub(PhotoFileAccess::class);
+		$files->method('forUser')->willReturnCallback(fn ($uid, $id) => $uid === $this->userId && $id === 42 ? $file : null);
+
+		$request = $this->createStub(IRequest::class);
+		$request->method('getHeader')->willReturn('Bearer fixture');
+		$user = $this->createStub(IUser::class);
+		$user->method('getUID')->willReturnCallback(fn () => $this->userId);
+		$users = $this->createStub(IUserSession::class);
+		$users->method('getUser')->willReturn($user);
+		$rooms = $this->createStub(RoomAccess::class);
+		$rooms->method('resolve')->willReturnCallback(function ($user, $room, $auth, $fresh) {
+			self::assertTrue($fresh);
+			if (!$this->member) {
+				throw new AccessException(AccessException::NOT_FOUND);
+			}
+			$role = $this->roleVerified ? RoomAccessContext::ROLE_SOURCE_TALK_OCS : RoomAccessContext::ROLE_SOURCE_NONE;
+			return new RoomAccessContext($room, true, $role, 2, 3, $this->canChat ? 128 : 0, federated: $this->federated);
+		});
+		$this->api = new RoomDocumentController($request, $users, $rooms, $talk, new AccessPolicy(),
+			new PersonalRoomDocuments($docs), new PhotoNotes($docs, $files), new StickerPlacements($docs, $talk, $files));
+	}
+
+	private function put(int $messageId = 20, int $targetId = 10, mixed $x = 0.4): \OCP\AppFramework\Http\DataResponse {
+		return $this->api->placeSticker('room-a', (string)$messageId, $targetId, $x, 0.6, 0.3, -20);
+	}
+
+	public function testMembersSeeOnePlacementAndOnlyTheAuthorCanMoveOrDeleteIt(): void {
+		$created = $this->put();
+		self::assertSame(200, $created->getStatus());
+		self::assertSame([
+			'messageId' => 20, 'targetId' => 10, 'fileId' => 42, 'x' => 0.4, 'y' => 0.6,
+			'scale' => 0.3, 'rotation' => -20.0, 'canEdit' => true,
+		], $created->getData());
+		self::assertSame(0.7, $this->put(x: 0.7)->getData()['x']);
+		self::assertSame(0.7, $this->put(x: 0.7)->getData()['x']);
+
+		$this->userId = 'reader';
+		$list = $this->api->stickerPlacements('room-a', '10,11,10')->getData()['items'];
+		self::assertCount(1, $list);
+		self::assertSame(0.7, $list[0]['x']);
+		self::assertFalse($list[0]['canEdit']);
+		self::assertSame(403, $this->put()->getStatus());
+		self::assertSame(403, $this->api->deleteSticker('room-a', 20, 10)->getStatus());
+		self::assertSame([], $this->api->stickerPlacements('room-b', '10')->getData()['items']);
+
+		$this->userId = 'sender';
+		self::assertSame('{}', json_encode($this->api->deleteSticker('room-a', 20, '10')->getData()));
+		self::assertSame(200, $this->api->deleteSticker('room-a', 20, 10)->getStatus());
+		self::assertSame([], $this->api->stickerPlacements('room-a', '10')->getData()['items']);
+	}
+
+	public function testMembershipRoleAndCurrentChatPermissionsApplyToEveryRequest(): void {
+		self::assertSame(200, $this->put()->getStatus());
+		$this->canChat = false;
+		self::assertFalse($this->api->stickerPlacements('room-a', '10')->getData()['items'][0]['canEdit']);
+		self::assertSame(403, $this->put()->getStatus());
+		self::assertSame(403, $this->api->deleteSticker('room-a', 20, 10)->getStatus());
+
+		$this->roleVerified = false;
+		self::assertSame(403, $this->api->stickerPlacements('room-a', '10')->getStatus());
+		$this->roleVerified = true;
+		$this->federated = true;
+		self::assertSame(403, $this->api->stickerPlacements('room-a', '10')->getStatus());
+
+		$this->member = false;
+		self::assertSame(404, $this->api->stickerPlacements('room-a', '10')->getStatus());
+		self::assertSame(404, $this->put()->getStatus());
+		self::assertSame(404, $this->api->deleteSticker('room-a', 20, 10)->getStatus());
+	}
+
+	public function testUnrelatedRepliesAmbiguousFilesAndMislabelledImagesCannotBePlaced(): void {
+		self::assertSame(404, $this->put(targetId: 11)->getStatus());
+		self::assertSame(404, $this->put(targetId: 12)->getStatus());
+		self::assertSame(400, $this->put(targetId: 20)->getStatus());
+
+		$params = &$this->messages['room-a'][20]['messageParameters'];
+		$params['another'] = ['type' => 'file', 'id' => '42'];
+		self::assertSame(404, $this->put()->getStatus());
+		unset($params['another']);
+
+		$this->mime = 'text/plain';
+		self::assertSame(404, $this->put()->getStatus());
+		$this->mime = 'image/png';
+		$this->bytes = 'A file named picture.png with text instead of image data';
+		self::assertSame(422, $this->put()->getStatus());
+		self::assertSame([], $this->documents);
+	}
+
+	public function testDeletedMessagesAndWithdrawnOrChangedFilesRemoveTheOverlayFromReads(): void {
+		self::assertSame(200, $this->put()->getStatus());
+
+		$this->fileReadable = false;
+		self::assertSame([], $this->api->stickerPlacements('room-a', '10')->getData()['items']);
+		$this->fileReadable = true;
+		$this->etag = 'version2';
+		self::assertSame([], $this->api->stickerPlacements('room-a', '10')->getData()['items']);
+		$this->etag = 'version1';
+
+		$target = $this->messages['room-a'][10];
+		unset($this->messages['room-a'][10]);
+		self::assertSame([], $this->api->stickerPlacements('room-a', '10')->getData()['items']);
+		$this->messages['room-a'][10] = $target;
+		unset($this->messages['room-a'][20]);
+		self::assertSame([], $this->api->stickerPlacements('room-a', '10')->getData()['items']);
+
+		$this->userId = 'reader';
+		self::assertSame(403, $this->api->deleteSticker('room-a', 20, 10)->getStatus());
+		$this->userId = 'sender';
+		self::assertSame(200, $this->api->deleteSticker('room-a', 20, 10)->getStatus());
+	}
+
+	public function testRequestsValidateGeometryAndKeepContextLookupsBounded(): void {
+		self::assertSame([], $this->api->stickerPlacements('room-a', implode(',', range(1, 25)))->getData()['items']);
+		self::assertSame([], $this->contextRequests);
+		self::assertSame(400, $this->api->stickerPlacements('room-a', implode(',', range(1, 26)))->getStatus());
+		self::assertSame(400, $this->api->stickerPlacements('room-a', '10,-1')->getStatus());
+		self::assertSame(400, $this->api->stickerPlacements('room-a', ['10'])->getStatus());
+		foreach ([-0.001, 1.01, INF, NAN, '0.4', true] as $x) {
+			self::assertSame(400, $this->put(x: $x)->getStatus());
+		}
+		self::assertSame(400, $this->api->placeSticker('room-a', str_repeat('9', 60), 10, 0, 0, 0.3, 0)->getStatus());
+		self::assertSame(400, $this->api->placeSticker('room-a', 20, 10, 0, 0, 0.04, 0)->getStatus());
+		self::assertSame(400, $this->api->placeSticker('room-a', 20, 10, 0, 0, 0.3, 181)->getStatus());
+
+		$source = $this->messages['room-a'][20];
+		for ($id = 20; $id < 20 + StickerPlacements::MAX_PER_TARGET; ++$id) {
+			$this->messages['room-a'][$id] = ['id' => $id] + $source;
+			self::assertSame(200, $this->put($id)->getStatus());
+		}
+		$this->messages['room-a'][50] = ['id' => 50] + $source;
+		self::assertSame(422, $this->put(50)->getStatus());
+		self::assertSame(200, $this->put(20, 10, 0.8)->getStatus());
+		self::assertCount(StickerPlacements::MAX_PER_TARGET, $this->api->stickerPlacements('room-a', '10')->getData()['items']);
+	}
+}

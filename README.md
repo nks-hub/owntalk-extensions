@@ -18,6 +18,7 @@ Nextcloud app that stores shared per-conversation settings for Nextcloud Talk (c
 - ⭐ **Favorite GIFs** - use the same GIPHY collection on devices signed into the same account
 - 📝 **Draft handoff** - transfer a draft with its quoted message to another device and keep both versions if they diverge
 - 📍 **Photo notes** - pin a discussion to a point on a shared photo and reply to it
+- 🏷️ **Sticker placements** - position an image reply on the Talk message it quotes
 - 🔒 **Talk-based access control** - every request checks current Talk membership through Nextcloud's public collaboration resource API and the caller's Talk role through the Talk OCS API; nothing is cached between requests
 - ⚡ **Instant updates** - with the `notify_push` app installed, a change reaches the other participants' OwnTalk at once instead of on the next poll
 - 🔁 **Concurrent edits** - revisions with `If-Match`; two people changing different fields both succeed, the same field returns `412`
@@ -92,6 +93,9 @@ Integration tests run against a real Nextcloud with Talk and create throw-away u
 OT_BASE=http://localhost:8080 OT_ADMIN_USER=admin OT_ADMIN_PASS=... \
   python3 tests/integration/acl_test.py
 ```
+
+Run `python3 tests/integration/sticker_placements.py` with the same environment
+to check a real Talk image reply, the second participant's view, and author permissions.
 
 For the message tools, run `php tests/integration/room_tools_sqlite.php /path/to/disposable-nextcloud`
 with a Nextcloud 34 server tree and PDO SQLite. It creates a temporary database

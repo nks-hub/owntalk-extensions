@@ -19,6 +19,7 @@ final class RoomToolsCapabilitiesTest extends TestCase {
 		$info = simplexml_load_file(dirname(__DIR__, 2) . '/appinfo/info.xml');
 		$version = (string)$info->version;
 		self::assertTrue(version_compare($version, '0.7.0', '>='));
+		self::assertTrue(version_compare($version, '0.8.0', '>='));
 		$appManager = $this->createStub(IAppManager::class);
 		$appManager->method('getAppVersion')->willReturn($version);
 		$users = $this->createStub(IUserSession::class);
@@ -33,6 +34,8 @@ final class RoomToolsCapabilitiesTest extends TestCase {
 			$data = $cap->getCapabilities()['owntalk_extensions'];
 			self::assertSame($version, $data['version']);
 			self::assertContains('personal.gifFavorites', $data['features']);
+			self::assertSame($origin !== null && function_exists('imagecreatefromstring'),
+				in_array('chat.stickerPlacements', $data['features'], true));
 			foreach (['chat.checklists', 'chat.unansweredReminders', 'personal.draftHandoff', 'chat.photoNotes'] as $feature) {
 				self::assertSame($origin !== null, in_array($feature, $data['features'], true));
 			}
