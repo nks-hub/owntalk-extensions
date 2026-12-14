@@ -10,6 +10,7 @@ use OCA\OwnTalkExtensions\Exception\AccessException;
 use OCA\OwnTalkExtensions\Exception\RoomToolException;
 use OCA\OwnTalkExtensions\Service\AccessPolicy;
 use OCA\OwnTalkExtensions\Service\PersonalRoomDocuments;
+use OCA\OwnTalkExtensions\Service\PhotoNoteMessages;
 use OCA\OwnTalkExtensions\Service\PhotoNotes;
 use OCA\OwnTalkExtensions\Service\PhotoFileAccess;
 use OCA\OwnTalkExtensions\Service\RoomAccess;
@@ -34,6 +35,10 @@ final class RoomDocumentControllerTest extends TestCase {
 	private string $version = '"v1"';
 	private array $visible;
 	private RoomDocumentController $api;
+	/** @var list<array{string, mixed, string}> Talk writes in order: kind, quoted or edited ID, text */
+	private array $posted = [];
+	private bool $talkTakesMessages = true;
+	private bool $talkTakesEdits = true;
 
 	protected function setUp(): void {
 		$state = $ops = [];
@@ -76,6 +81,20 @@ final class RoomDocumentControllerTest extends TestCase {
 		$talk = $this->createStub(TalkOcsClient::class);
 		$talk->method('contextMessage')->willReturnCallback(fn ($room, $id) =>
 			$this->visible[$id] ?? throw new AccessException(AccessException::NOT_FOUND));
+		$talk->method('postMessage')->willReturnCallback(function ($room, $auth, $text, $replyTo, $reference) {
+			if (!$this->talkTakesMessages) {
+				return null;
+			}
+			$this->posted[] = ['post', $replyTo, $text, $reference];
+			return 1000 + count($this->posted);
+		});
+		$talk->method('editMessage')->willReturnCallback(function ($room, $auth, $id, $text) {
+			if (!$this->talkTakesEdits) {
+				return false;
+			}
+			$this->posted[] = ['edit', $id, $text];
+			return true;
+		});
 		$file = $this->createStub(File::class);
 		$file->method('isReadable')->willReturnCallback(fn () => $this->readable);
 		$file->method('getMimetype')->willReturn('image/jpeg');
@@ -83,7 +102,8 @@ final class RoomDocumentControllerTest extends TestCase {
 		$files = $this->createStub(PhotoFileAccess::class);
 		$files->method('forUser')->willReturnCallback(fn ($owner, $id) => $owner === $this->owner && $id === 12 ? $file : null);
 		$this->api = new RoomDocumentController($request, $users, $rooms, $talk, new AccessPolicy(),
-			new PersonalRoomDocuments($documents), new PhotoNotes($documents, $files), new StickerPlacements($documents, $talk, $files),
+			new PersonalRoomDocuments($documents), new PhotoNotes($documents, $files),
+			new PhotoNoteMessages($documents, $talk), new StickerPlacements($documents, $talk, $files),
 			$this->createStub(StickerLayers::class));
 	}
 
@@ -146,6 +166,67 @@ final class RoomDocumentControllerTest extends TestCase {
 		self::assertSame(404, $reply()->getStatus());
 		$this->member = false;
 		self::assertSame(404, $get()->getStatus());
+	}
+
+	public function testANewPinAndItsRepliesAreToldToTheConversationOnce(): void {
+		$add = fn () => $this->api->addNote('room1', 8, 12, 'v1', self::A, 0.2, 0.9, "Too\n narrow");
+		$add();
+		$add();
+		self::assertSame([['post', 8, '📍 1: Too narrow', 'owntalk-pin-' . self::A]], $this->posted);
+
+		$this->api->addNote('room1', 8, 12, 'v1', self::B, 0.5, 0.5, 'And here');
+		self::assertSame(['edit', 1001, "📍 1: Too narrow\n📍 2: And here"], $this->posted[1]);
+
+		$this->owner = 'bob';
+		$this->api->reply('room1', 8, 12, self::B, 'v1', self::C, str_repeat('a', 400));
+		self::assertSame('post', $this->posted[2][0]);
+		self::assertSame('💬 2: ' . str_repeat('a', 280) . '…', $this->posted[2][2]);
+		self::assertSame('owntalk-pin-' . self::B, $this->posted[2][3]);
+	}
+
+	public function testAPinIsKeptWhenTalkRefusesTheMessageOrTheEdit(): void {
+		$this->talkTakesMessages = false;
+		self::assertSame(200, $this->api->addNote('room1', 8, 12, 'v1', self::A, 0.2, 0.9, 'One')->getStatus());
+		self::assertSame([], $this->posted);
+		$this->talkTakesMessages = true;
+		$this->api->addNote('room1', 8, 12, 'v1', self::B, 0.2, 0.9, 'Two');
+		$this->talkTakesEdits = false;
+		$this->api->addNote('room1', 8, 12, 'v1', self::C, 0.2, 0.9, 'Three');
+		self::assertSame(['📍 2: Two', '📍 3: Three'], array_column($this->posted, 2));
+		self::assertCount(3, $this->api->photoNotes('room1', 8, 12)->getData()['notes']);
+	}
+
+	public function testSummaryCountsOnlyPhotosTheCallerCanStillOpen(): void {
+		self::assertSame(400, $this->api->photoNotesSummary('room1')->getStatus());
+		self::assertSame(400, $this->api->photoNotesSummary('room1', '8')->getStatus());
+		self::assertSame(400, $this->api->photoNotesSummary('room1', '8:12,')->getStatus());
+		self::assertSame(400, $this->api->photoNotesSummary('room1',
+			implode(',', array_map(static fn ($i) => "$i:12", range(1, 26))))->getStatus());
+		self::assertSame([], $this->api->photoNotesSummary('room1', '8:12,9:12')->getData()['items']);
+
+		$this->api->addNote('room1', 8, 12, 'v1', self::A, 0.2, 0.9, 'Here');
+		$this->api->addNote('room1', 8, 12, 'v1', self::C, 0.3, 0.9, 'There');
+		$this->owner = 'bob';
+		$this->api->reply('room1', 8, 12, self::A, 'v1', self::B, 'Yes');
+		$items = $this->api->photoNotesSummary('room1', '8:12,8:12,9:12,8:13')->getData()['items'];
+		self::assertCount(1, $items);
+		self::assertSame([8, 12, 'v1', 2, 1], [$items[0]['messageId'], $items[0]['fileId'], $items[0]['version'],
+			$items[0]['pins'], $items[0]['replies']]);
+		self::assertSame(['pinId', 'id', 'author', 'body', 'createdAt'], array_keys($items[0]['last']));
+		self::assertContains($items[0]['last']['id'], [self::B, self::C]);
+
+		$this->version = 'v2';
+		self::assertSame([], $this->api->photoNotesSummary('room1', '8:12')->getData()['items']);
+		$this->version = 'v1';
+		$visible = $this->visible;
+		unset($this->visible[8]);
+		self::assertSame([], $this->api->photoNotesSummary('room1', '8:12')->getData()['items']);
+		$this->visible = $visible;
+		$this->readable = false;
+		self::assertSame([], $this->api->photoNotesSummary('room1', '8:12')->getData()['items']);
+		$this->readable = true;
+		$this->member = false;
+		self::assertSame(404, $this->api->photoNotesSummary('room1', '8:12')->getStatus());
 	}
 
 	public function testFullPhotoAndThreadStayReadableAndDistinguishLimitsFromAVersionChange(): void {

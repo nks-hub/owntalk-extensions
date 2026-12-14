@@ -292,7 +292,8 @@ With `chat.photoNotes`, GET `/room/{token}/photo/{messageId}/{fileId}/notes`.
 The message must contain that file among its Talk rich-object parameters.
 The file must also be a readable image in the caller's Files. The response
 contains `{version,canEdit,notes}`. A note has `{id,x,y,body,author,replies}`;
-each reply has `{id,body,author}`. Authors are Nextcloud user IDs. The
+each reply has `{id,body,author}`. Posts written since 0.11.0 also have
+`createdAt`, a Unix time in seconds. Authors are Nextcloud user IDs. The
 version is the current file ETag without surrounding quotes. If your viewer
 has cached a photo, send the optional `version` query parameter with the GET.
 A mismatched version returns `409` and lost access returns `404`.
@@ -308,6 +309,23 @@ different data returns `409`. A file replacement starts a new discussion.
 Each post allows 2,000 characters. Limits per photo version are 100 pins,
 100 replies per pin and 256 posts overall. A new post beyond a limit returns
 `422`. The discussion can still be read.
+
+Since 0.11.0 a new pin or reply is also told to the conversation. The server
+sends a Talk message as its author, with the caller's authorization, quoting
+the photo message. `📍 2: text` is pin 2 and `💬 2: text` a reply to it, with
+the text cut to 280 characters. The message has the reference ID
+`owntalk-pin-{noteId}`, where `noteId` is the pin. Further posts by the same
+author on the same photo within two minutes are added as lines to that
+message. A repeated request sends nothing. The post is kept when Talk does
+not take the message.
+
+With `chat.photoNotesSummary`, GET
+`/room/{token}/photo-notes?photos=12:34,56:78` with up to 25 pairs of message
+and file IDs. The response is `{items:[...]}` with one
+`{messageId,fileId,version,pins,replies,last}` for every listed photo that
+has a discussion on its current version. `last` is the newest post:
+`{pinId,id,author,body,createdAt}`, where `pinId` equals `id` for a pin.
+Photos the caller can no longer see are left out.
 
 ### Sticker placements
 

@@ -46,6 +46,7 @@ final class Capabilities implements ICapability {
 			$features[] = 'chat.unansweredReminders';
 			$features[] = 'personal.draftHandoff';
 			$features[] = 'chat.photoNotes';
+			$features[] = 'chat.photoNotesSummary';
 			if (function_exists('imagecreatefromstring')) {
 				$features[] = 'chat.stickerPlacements';
 				$features[] = 'chat.stickerLayers';

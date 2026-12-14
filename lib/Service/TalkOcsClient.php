@@ -177,6 +177,47 @@ class TalkOcsClient {
 		throw new AccessException(AccessException::NOT_FOUND);
 	}
 
+	/**
+	 * Posts $text as the caller, quoting $replyTo.
+	 *
+	 * @return int|null the new message's ID, or null when Talk did not take it
+	 */
+	public function postMessage(string $token, string $authorization, string $text, int $replyTo, string $referenceId): ?int {
+		$data = $this->write('post', $token, '', $authorization,
+			['message' => $text, 'replyTo' => $replyTo, 'referenceId' => $referenceId]);
+		return \is_int($data['id'] ?? null) ? $data['id'] : null;
+	}
+
+	/** Replaces the text of the caller's own message. */
+	public function editMessage(string $token, string $authorization, int $id, string $text): bool {
+		return $this->write('put', $token, '/' . $id, $authorization, ['message' => $text]) !== null;
+	}
+
+	/** @param array<string, mixed> $body */
+	private function write(string $method, string $token, string $path, string $authorization, array $body): ?array {
+		$origin = $this->origin();
+		if ($origin === null || !preg_match(RoomAccess::TOKEN_PATTERN, $token)
+			|| !preg_match('/^(Basic|Bearer) [A-Za-z0-9+\/=._~-]+$/D', $authorization)) {
+			return null;
+		}
+		try {
+			$response = $this->clientService->newClient()->$method(
+				$origin . '/ocs/v2.php/apps/spreed/api/v1/chat/' . $token . $path,
+				$this->options($authorization) + ['json' => $body]);
+			$status = $response->getStatusCode();
+			$content = $response->getBody();
+			if ($status < 200 || $status > 299 || !\is_string($content) || \strlen($content) > self::MAX_PARTICIPANTS_BYTES) {
+				$this->logger->info('Talk did not take a photo note message: HTTP ' . $status, ['app' => 'owntalk_extensions']);
+				return null;
+			}
+			$data = json_decode($content, true, 32, JSON_THROW_ON_ERROR)['ocs']['data'] ?? null;
+			return \is_array($data) ? $data : null;
+		} catch (\Throwable $e) {
+			$this->logger->info('Talk message for a photo note failed: ' . $e::class, ['app' => 'owntalk_extensions']);
+			return null;
+		}
+	}
+
 	/** @return array<string, mixed> */
 	private function options(string $authorization): array {
 		return [

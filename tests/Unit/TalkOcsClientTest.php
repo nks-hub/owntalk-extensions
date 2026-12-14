@@ -20,17 +20,21 @@ use Psr\Log\NullLogger;
 final class TalkOcsClientTest extends TestCase {
 	private array $sentOptions = [];
 	private string $sentUrl = '';
+	private string $sentMethod = '';
 
 	private function client(string $origin, int $status, array $data): TalkOcsClient {
 		$response = $this->createMock(IResponse::class);
 		$response->method('getStatusCode')->willReturn($status);
 		$response->method('getBody')->willReturn(json_encode(['ocs' => ['meta' => [], 'data' => $data]]));
 		$http = $this->createMock(IClient::class);
-		$http->method('get')->willReturnCallback(function (string $url, array $options) use ($response) {
-			$this->sentUrl = $url;
-			$this->sentOptions = $options;
-			return $response;
-		});
+		foreach (['get', 'post', 'put'] as $method) {
+			$http->method($method)->willReturnCallback(function (string $url, array $options) use ($response, $method) {
+				$this->sentMethod = $method;
+				$this->sentUrl = $url;
+				$this->sentOptions = $options;
+				return $response;
+			});
+		}
 		$service = $this->createMock(IClientService::class);
 		$service->method('newClient')->willReturn($http);
 		$config = $this->createMock(IConfig::class);
@@ -57,6 +61,29 @@ final class TalkOcsClientTest extends TestCase {
 		$result = $this->client('https://cloud.example', 200, self::room('mallory'))
 			->getRoom('abcd1234', 'Basic YWxpY2U6cHc=', 'alice', true);
 		self::assertSame('unavailable', $result['status']);
+	}
+
+	public function testAMessageIsPostedAndEditedAsTheCaller(): void {
+		$client = $this->client('https://cloud.example', 201, ['id' => 77]);
+		self::assertSame(77, $client->postMessage('abcd1234', 'Basic YWxpY2U6cHc=', 'Hi', 8, 'owntalk-pin-x'));
+		self::assertSame(['post', 'https://cloud.example/ocs/v2.php/apps/spreed/api/v1/chat/abcd1234'],
+			[$this->sentMethod, $this->sentUrl]);
+		self::assertSame(['message' => 'Hi', 'replyTo' => 8, 'referenceId' => 'owntalk-pin-x'], $this->sentOptions['json']);
+		self::assertSame('Basic YWxpY2U6cHc=', $this->sentOptions['headers']['Authorization']);
+		self::assertTrue($client->editMessage('abcd1234', 'Basic YWxpY2U6cHc=', 77, 'Hello'));
+		self::assertSame(['put', 'https://cloud.example/ocs/v2.php/apps/spreed/api/v1/chat/abcd1234/77'],
+			[$this->sentMethod, $this->sentUrl]);
+	}
+
+	public function testARefusedOrUnsafeMessageIsNotReportedAsSent(): void {
+		$refused = $this->client('https://cloud.example', 403, ['id' => 77]);
+		self::assertNull($refused->postMessage('abcd1234', 'Basic YWxpY2U6cHc=', 'Hi', 8, 'x'));
+		self::assertFalse($refused->editMessage('abcd1234', 'Basic YWxpY2U6cHc=', 77, 'Hi'));
+		$this->sentUrl = '';
+		$client = $this->client('https://cloud.example', 201, ['id' => 77]);
+		self::assertNull($client->postMessage('../x', 'Basic YWxpY2U6cHc=', 'Hi', 8, 'x'));
+		self::assertNull($client->postMessage('abcd1234', "Basic YWxpY2U6cHc=\r\nX: y", 'Hi', 8, 'x'));
+		self::assertSame('', $this->sentUrl);
 	}
 
 	public function testPlainHttpToAnotherHostIsNotUsed(): void {

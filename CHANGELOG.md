@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.11.0 - 2026-12-14
+
+- A new pin or reply on a photo is told to the conversation with a Talk message from its author. It quotes the photo, so people on the web and in other Talk clients see it too. Posts within two minutes are joined into one message.
+- `GET /room/{token}/photo-notes` returns the number of pins and replies and the newest post for up to 25 photos, so a client can show them in the conversation.
+- Pins and replies carry the time they were written.
+
 ## 0.10.0 - 2026-11-29
 
 - Place a PNG or an animated PNG directly on a Talk message. Members can see the original image, and its author can move or remove it.

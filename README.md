@@ -17,14 +17,14 @@ Nextcloud app that stores shared per-conversation settings for Nextcloud Talk (c
 - 🔔 **Reminders for unanswered messages** - choose a deadline for a message you sent in a direct conversation or thread
 - ⭐ **Favorite GIFs** - use the same GIPHY collection on devices signed into the same account
 - 📝 **Draft handoff** - transfer a draft with its quoted message to another device and keep both versions if they diverge
-- 📍 **Photo notes** - pin a discussion to a point on a shared photo and reply to it
+- 📍 **Photo notes** - pin a discussion to a point on a shared photo and reply to it; a Talk message from the author tells the conversation
 - 🏷️ **Sticker placements** - position an image reply on the Talk message it quotes
 - 🔒 **Talk-based access control** - every request checks current Talk membership through Nextcloud's public collaboration resource API and the caller's Talk role through the Talk OCS API; nothing is cached between requests
 - ⚡ **Instant updates** - with the `notify_push` app installed, a change reaches the other participants' OwnTalk at once instead of on the next poll
 - 🔁 **Concurrent edits** - revisions with `If-Match`; two people changing different fields both succeed, the same field returns `412`
 - 🧩 **Optional** - without this app OwnTalk works as before and hides the extra settings; other Talk clients ignore the data
 
-The app reads selected Talk messages to verify access and identify checklist items or shared files. It checks later messages before delivering a conditional reminder. Private handoff drafts and discussions on photos store the text you enter. The server also stores GIF IDs, settings, checked item hashes and reminder deadlines. It does not keep copies of Talk messages, photos, GIF files, push tokens or credentials.
+The app reads selected Talk messages to verify access and identify checklist items or shared files. It checks later messages before delivering a conditional reminder. Private handoff drafts and discussions on photos store the text you enter. A new post on a photo is also sent to the conversation as a Talk message from its author. The server also stores GIF IDs, settings, checked item hashes and reminder deadlines. It does not keep copies of Talk messages, photos, GIF files, push tokens or credentials.
 
 ## Requirements
 

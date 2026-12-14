@@ -11,6 +11,7 @@ use OCA\OwnTalkExtensions\Exception\AccessException;
 use OCA\OwnTalkExtensions\Service\AccessPolicy;
 use OCA\OwnTalkExtensions\Service\PersonalRoomDocuments;
 use OCA\OwnTalkExtensions\Service\PhotoFileAccess;
+use OCA\OwnTalkExtensions\Service\PhotoNoteMessages;
 use OCA\OwnTalkExtensions\Service\PhotoNotes;
 use OCA\OwnTalkExtensions\Service\RoomAccess;
 use OCA\OwnTalkExtensions\Service\RoomAccessContext;
@@ -106,7 +107,8 @@ final class StickerPlacementsTest extends TestCase {
 			return new RoomAccessContext($room, true, $role, 2, 3, $this->canChat ? 128 : 0, federated: $this->federated);
 		});
 		$this->api = new RoomDocumentController($request, $users, $rooms, $talk, new AccessPolicy(),
-			new PersonalRoomDocuments($docs), new PhotoNotes($docs, $files), new StickerPlacements($docs, $talk, $files),
+			new PersonalRoomDocuments($docs), new PhotoNotes($docs, $files),
+			new PhotoNoteMessages($docs, $talk), new StickerPlacements($docs, $talk, $files),
 			new StickerLayers($docs, $this->createStub(StickerPayloads::class), $talk));
 	}
 
