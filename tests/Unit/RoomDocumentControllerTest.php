@@ -9,6 +9,7 @@ use OCA\OwnTalkExtensions\Db\RoomDocuments;
 use OCA\OwnTalkExtensions\Exception\AccessException;
 use OCA\OwnTalkExtensions\Exception\RoomToolException;
 use OCA\OwnTalkExtensions\Service\AccessPolicy;
+use OCA\OwnTalkExtensions\Service\ChangeSignal;
 use OCA\OwnTalkExtensions\Service\PersonalRoomDocuments;
 use OCA\OwnTalkExtensions\Service\PhotoNoteMessages;
 use OCA\OwnTalkExtensions\Service\PhotoNotes;
@@ -23,6 +24,7 @@ use OCP\IRequest;
 use OCP\IUser;
 use OCP\IUserSession;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 
 final class RoomDocumentControllerTest extends TestCase {
 	private const A = '10000000-0000-4000-8000-000000000001';
@@ -37,6 +39,8 @@ final class RoomDocumentControllerTest extends TestCase {
 	private RoomDocumentController $api;
 	/** @var list<array{string, mixed, string}> Talk writes in order: kind, quoted or edited ID, text */
 	private array $posted = [];
+	private array $signals = [];
+	private bool $talkThrows = false;
 	private bool $talkTakesMessages = true;
 	private bool $talkTakesEdits = true;
 
@@ -82,6 +86,9 @@ final class RoomDocumentControllerTest extends TestCase {
 		$talk->method('contextMessage')->willReturnCallback(fn ($room, $id) =>
 			$this->visible[$id] ?? throw new AccessException(AccessException::NOT_FOUND));
 		$talk->method('postMessage')->willReturnCallback(function ($room, $auth, $text, $replyTo, $reference) {
+			if ($this->talkThrows) {
+				throw new \RuntimeException();
+			}
 			if (!$this->talkTakesMessages) {
 				return null;
 			}
@@ -101,9 +108,14 @@ final class RoomDocumentControllerTest extends TestCase {
 		$file->method('getEtag')->willReturnCallback(fn () => $this->version);
 		$files = $this->createStub(PhotoFileAccess::class);
 		$files->method('forUser')->willReturnCallback(fn ($owner, $id) => $owner === $this->owner && $id === 12 ? $file : null);
+		$signal = $this->createStub(ChangeSignal::class);
+		$signal->method('sendPhotoNotes')->willReturnCallback(function ($room, $auth) {
+			$this->signals[] = [$room, $auth];
+			return 2;
+		});
 		$this->api = new RoomDocumentController($request, $users, $rooms, $talk, new AccessPolicy(),
 			new PersonalRoomDocuments($documents), new PhotoNotes($documents, $files),
-			new PhotoNoteMessages($documents, $talk), new StickerPlacements($documents, $talk, $files),
+			new PhotoNoteMessages($documents, $talk, $signal, new NullLogger()), new StickerPlacements($documents, $talk, $files),
 			$this->createStub(StickerLayers::class));
 	}
 
@@ -150,6 +162,7 @@ final class RoomDocumentControllerTest extends TestCase {
 		$add = fn () => $this->api->addNote('room1', 8, 12, 'v1', self::A, 0.2, 0.9, 'Here');
 		self::assertSame(200, $add()->getStatus());
 		self::assertCount(1, $add()->getData()['notes']);
+		self::assertSame([['room1', 'Bearer fixture']], $this->signals);
 		$this->owner = 'bob';
 		self::assertSame(409, $add()->getStatus());
 		$get = fn () => $this->api->photoNotes('room1', 8, 12, 'v1');
@@ -166,6 +179,7 @@ final class RoomDocumentControllerTest extends TestCase {
 		self::assertSame(404, $reply()->getStatus());
 		$this->member = false;
 		self::assertSame(404, $get()->getStatus());
+		self::assertSame([['room1', 'Bearer fixture'], ['room1', 'Bearer fixture']], $this->signals);
 	}
 
 	public function testANewPinAndItsRepliesAreToldToTheConversationOnce(): void {
@@ -176,6 +190,7 @@ final class RoomDocumentControllerTest extends TestCase {
 
 		$this->api->addNote('room1', 8, 12, 'v1', self::B, 0.5, 0.5, 'And here');
 		self::assertSame(['edit', 1001, "📍 1: Too narrow\n📍 2: And here"], $this->posted[1]);
+		self::assertCount(2, $this->signals);
 
 		$this->owner = 'bob';
 		$this->api->reply('room1', 8, 12, self::B, 'v1', self::C, str_repeat('a', 400));
@@ -188,12 +203,22 @@ final class RoomDocumentControllerTest extends TestCase {
 		$this->talkTakesMessages = false;
 		self::assertSame(200, $this->api->addNote('room1', 8, 12, 'v1', self::A, 0.2, 0.9, 'One')->getStatus());
 		self::assertSame([], $this->posted);
+		self::assertCount(1, $this->signals);
 		$this->talkTakesMessages = true;
 		$this->api->addNote('room1', 8, 12, 'v1', self::B, 0.2, 0.9, 'Two');
 		$this->talkTakesEdits = false;
 		$this->api->addNote('room1', 8, 12, 'v1', self::C, 0.2, 0.9, 'Three');
 		self::assertSame(['📍 2: Two', '📍 3: Three'], array_column($this->posted, 2));
 		self::assertCount(3, $this->api->photoNotes('room1', 8, 12)->getData()['notes']);
+	}
+
+	public function testTalkFailureLeavesTheSavedPostAndItsSignalIntact(): void {
+		$this->talkThrows = true;
+		$add = fn () => $this->api->addNote('room1', 8, 12, 'v1', self::A, 0.2, 0.9, 'Here');
+		self::assertSame(200, $add()->getStatus());
+		self::assertCount(1, $this->api->photoNotes('room1', 8, 12)->getData()['notes']);
+		self::assertSame(200, $add()->getStatus());
+		self::assertSame([['room1', 'Bearer fixture']], $this->signals);
 	}
 
 	public function testSummaryCountsOnlyPhotosTheCallerCanStillOpen(): void {

@@ -115,6 +115,13 @@ final class TalkOcsClientTest extends TestCase {
 		self::assertSame(['alice', 'bob'], $users);
 		self::assertSame('https://cloud.example/ocs/v2.php/apps/spreed/api/v4/room/abcd1234/participants', $this->sentUrl);
 		self::assertSame('', $this->sentOptions['proxy']);
+		self::assertSame(3, $this->sentOptions['timeout']);
+	}
+
+	public function testParticipantLookupCanUseAShorterTimeout(): void {
+		$this->client('https://cloud.example', 200, [])->participantUserIds('abcd1234', 'Bearer abc', 1);
+		self::assertSame(1, $this->sentOptions['timeout']);
+		self::assertSame(1, $this->sentOptions['connect_timeout']);
 	}
 
 	public function testParticipantListIsNullWhenTalkRefuses(): void {

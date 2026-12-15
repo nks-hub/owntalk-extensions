@@ -9,6 +9,7 @@ use OCA\OwnTalkExtensions\Db\RoomDocuments;
 use OCA\OwnTalkExtensions\Db\StickerPayloads;
 use OCA\OwnTalkExtensions\Exception\AccessException;
 use OCA\OwnTalkExtensions\Service\AccessPolicy;
+use OCA\OwnTalkExtensions\Service\ChangeSignal;
 use OCA\OwnTalkExtensions\Service\PersonalRoomDocuments;
 use OCA\OwnTalkExtensions\Service\PhotoFileAccess;
 use OCA\OwnTalkExtensions\Service\PhotoNoteMessages;
@@ -23,6 +24,7 @@ use OCP\IRequest;
 use OCP\IUser;
 use OCP\IUserSession;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
 
 final class StickerPlacementsTest extends TestCase {
 	private RoomDocumentController $api;
@@ -108,7 +110,8 @@ final class StickerPlacementsTest extends TestCase {
 		});
 		$this->api = new RoomDocumentController($request, $users, $rooms, $talk, new AccessPolicy(),
 			new PersonalRoomDocuments($docs), new PhotoNotes($docs, $files),
-			new PhotoNoteMessages($docs, $talk), new StickerPlacements($docs, $talk, $files),
+			new PhotoNoteMessages($docs, $talk, $this->createStub(ChangeSignal::class), new NullLogger()),
+			new StickerPlacements($docs, $talk, $files),
 			new StickerLayers($docs, $this->createStub(StickerPayloads::class), $talk));
 	}
 

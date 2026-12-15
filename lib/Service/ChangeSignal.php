@@ -12,15 +12,12 @@ use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
 /**
- * Tells every participant's OwnTalk that a conversation's settings changed, through
- * the notify_push app when it is installed. Clients get the frame
- * `owntalk_room_settings {"token":"…","revision":n}` and read the settings again.
- *
- * Best effort: without notify_push, without Talk roles, or on any failure nothing is
- * sent and clients pick the change up on their next poll.
+ * Asks participants to refresh a conversation's settings or photo notes.
+ * Clients keep polling in case notify_push is unavailable or delivery fails.
  */
 class ChangeSignal {
 	public const MESSAGE = 'owntalk_room_settings';
+	public const PHOTO_NOTES = 'owntalk_photo_notes';
 	private const QUEUE = 'OCA\\NotifyPush\\Queue\\IQueue';
 
 	public function __construct(
@@ -39,20 +36,30 @@ class ChangeSignal {
 	 * @return int number of users the signal was queued for
 	 */
 	public function send(string $token, int $revision, string $authorization): int {
-		if (!$this->isAvailable()) {
-			return 0;
-		}
-		$users = $this->talk->participantUserIds($token, $authorization);
-		if ($users === null || $users === []) {
-			return 0;
-		}
+		return $this->broadcast($authorization, self::MESSAGE, ['token' => $token, 'revision' => $revision]);
+	}
+
+	public function sendPhotoNotes(string $token, string $authorization): int {
+		// The same request also posts a Talk message. Bound the extra lookup.
+		return $this->broadcast($authorization, self::PHOTO_NOTES, ['token' => $token], lookupTimeout: 1);
+	}
+
+	/** @param array{token: string, revision?: int} $body */
+	private function broadcast(string $authorization, string $message, array $body, ?int $lookupTimeout = null): int {
 		try {
+			if (!$this->isAvailable()) {
+				return 0;
+			}
+			$users = $this->talk->participantUserIds($body['token'], $authorization, $lookupTimeout);
+			if ($users === null || $users === []) {
+				return 0;
+			}
 			$queue = $this->container->get(self::QUEUE);
 			foreach ($users as $user) {
 				$queue->push('notify_custom', [
 					'user' => $user,
-					'message' => self::MESSAGE,
-					'body' => ['token' => $token, 'revision' => $revision],
+					'message' => $message,
+					'body' => $body,
 				]);
 			}
 		} catch (\Throwable $e) {

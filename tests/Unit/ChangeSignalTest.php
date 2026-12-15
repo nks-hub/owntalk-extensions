@@ -26,21 +26,30 @@ namespace OCA\OwnTalkExtensions\Tests\Unit {
 		/** @var list<array{string, mixed}> */
 		private array $pushed = [];
 
-		private function signal(bool $installed, ?array $participants): ChangeSignal {
+		private function signal(bool $installed, array|\Throwable|null $participants, bool $failQueue = false): ChangeSignal {
 			$apps = $this->createMock(IAppManager::class);
 			$apps->method('isEnabledForAnyone')->with('notify_push')->willReturn($installed);
-			$queue = new class($this->pushed) implements IQueue {
-				public function __construct(private array &$pushed) {
+			$queue = new class($this->pushed, $failQueue) implements IQueue {
+				public function __construct(private array &$pushed, private bool $failQueue) {
 				}
 
 				public function push(string $channel, $message): void {
+					if ($this->failQueue) {
+						throw new \RuntimeException();
+					}
 					$this->pushed[] = [$channel, $message];
 				}
 			};
 			$container = $this->createMock(ContainerInterface::class);
 			$container->method('get')->with(IQueue::class)->willReturn($queue);
 			$talk = $this->createMock(TalkOcsClient::class);
-			$talk->method('participantUserIds')->with('room1234', 'Basic abc')->willReturn($participants);
+			$lookup = $talk->expects($installed ? self::once() : self::never())
+				->method('participantUserIds')->with('room1234', 'Basic abc');
+			if ($participants instanceof \Throwable) {
+				$lookup->willThrowException($participants);
+			} else {
+				$lookup->willReturn($participants);
+			}
 			return new ChangeSignal($apps, $container, $talk, new NullLogger());
 		}
 
@@ -52,8 +61,23 @@ namespace OCA\OwnTalkExtensions\Tests\Unit {
 			], $this->pushed);
 		}
 
+		public function testPhotoNotesOnlyDiscloseTheRoomToken(): void {
+			self::assertSame(2, $this->signal(true, ['alice', 'bob'])->sendPhotoNotes('room1234', 'Basic abc'));
+			self::assertSame([
+				['notify_custom', ['user' => 'alice', 'message' => 'owntalk_photo_notes', 'body' => ['token' => 'room1234']]],
+				['notify_custom', ['user' => 'bob', 'message' => 'owntalk_photo_notes', 'body' => ['token' => 'room1234']]],
+			], $this->pushed);
+		}
+
+		public function testPhotoNotesTolerateFailedLookupsAndQueueErrors(): void {
+			self::assertSame(0, $this->signal(true, new \RuntimeException())->sendPhotoNotes('room1234', 'Basic abc'));
+			self::assertSame(0, $this->signal(true, ['alice'], failQueue: true)->sendPhotoNotes('room1234', 'Basic abc'));
+			self::assertSame([], $this->pushed);
+		}
+
 		public function testNothingWithoutNotifyPush(): void {
 			self::assertSame(0, $this->signal(false, ['alice'])->send('room1234', 7, 'Basic abc'));
+			self::assertSame(0, $this->signal(false, ['alice'])->sendPhotoNotes('room1234', 'Basic abc'));
 			self::assertSame([], $this->pushed);
 		}
 

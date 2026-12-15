@@ -178,17 +178,26 @@ except while the lobby is on.
 
 ## Change signal
 
-When the `notify_push` app is installed and Talk roles are available, every
-successful `PATCH` or image upload is followed by a `notify_push` custom event to
-each user participant of the conversation:
+When `notify_push` and Talk roles are available, `features` includes
+`signal.notifyPush`. The server sends custom events to the conversation's
+local user accounts. A settings `PATCH` or wallpaper upload sends the new
+revision after the write succeeds.
 
 ```
 owntalk_room_settings {"token":"<room token>","revision":<new revision>}
 ```
 
-The capability then lists `signal.notifyPush` in `features`. The signal carries
-no settings; clients read the document again with `GET`. It is best effort, so
-clients keep polling.
+After saving a new photo pin or reply, the server sends only the room token.
+
+```
+owntalk_photo_notes {"token":"<room token>"}
+```
+
+The server attempts delivery even if Talk rejects the chat message. Failed
+writes and repeated requests send no signal. On a photo event, use `GET` to
+refresh the open discussion and visible photo summaries in that room. On a
+settings event, read the settings again. Keep polling because delivery can
+fail and older servers with `signal.notifyPush` only signal settings changes.
 
 ## Message tools (0.6.0)
 

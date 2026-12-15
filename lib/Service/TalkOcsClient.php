@@ -89,7 +89,7 @@ class TalkOcsClient {
 	 *
 	 * @return list<string>|null
 	 */
-	public function participantUserIds(string $token, string $authorization): ?array {
+	public function participantUserIds(string $token, string $authorization, ?int $timeout = null): ?array {
 		$origin = $this->origin();
 		if ($origin === null || !preg_match('/^(Basic|Bearer) [A-Za-z0-9+\/=._~-]+$/D', $authorization)) {
 			return null;
@@ -97,7 +97,7 @@ class TalkOcsClient {
 		try {
 			$response = $this->clientService->newClient()->get(
 				$origin . '/ocs/v2.php/apps/spreed/api/v4/room/' . rawurlencode($token) . '/participants',
-				$this->options($authorization),
+				$this->options($authorization, $timeout),
 			);
 		} catch (\Throwable $e) {
 			$this->logger->info('Talk OCS participant lookup failed: ' . $e::class, ['app' => 'owntalk_extensions']);
@@ -219,15 +219,16 @@ class TalkOcsClient {
 	}
 
 	/** @return array<string, mixed> */
-	private function options(string $authorization): array {
+	private function options(string $authorization, ?int $timeout = null): array {
+		$timeout ??= 3;
 		return [
 			'headers' => [
 				'Authorization' => $authorization,
 				'OCS-APIRequest' => 'true',
 				'Accept' => 'application/json',
 			],
-			'timeout' => 3,
-			'connect_timeout' => 2,
+			'timeout' => $timeout,
+			'connect_timeout' => min(2, $timeout),
 			'allow_redirects' => false,
 			'http_errors' => false,
 			// An empty proxy disables the instance-wide "proxy" setting for this call.

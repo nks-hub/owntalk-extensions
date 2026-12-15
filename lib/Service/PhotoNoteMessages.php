@@ -8,13 +8,14 @@ declare(strict_types=1);
 namespace OCA\OwnTalkExtensions\Service;
 
 use OCA\OwnTalkExtensions\Db\RoomDocuments;
+use Psr\Log\LoggerInterface;
 
 /**
  * Tells the conversation about a new pin or reply with an ordinary Talk message from its
  * author that quotes the photo. Every Talk client shows it; OwnTalk recognizes the
  * reference ID and draws it as one line that opens the pin.
  *
- * Best effort: the post on the photo is kept even when Talk does not take the message.
+ * The room signal and the Talk message are independent. Both follow a committed post.
  */
 final class PhotoNoteMessages {
 	public const REFERENCE = 'owntalk-pin-';
@@ -23,12 +24,23 @@ final class PhotoNoteMessages {
 	private const MAX_EXCERPT = 280;
 	private const MAX_TEXT = 1500;
 
-	public function __construct(private RoomDocuments $documents, private TalkOcsClient $talk) {
+	public function __construct(private RoomDocuments $documents, private TalkOcsClient $talk,
+		private ChangeSignal $signal, private LoggerInterface $logger) {
 	}
 
 	public function announce(string $token, string $authorization, string $author, int $messageId,
 		string $scope, string $pinId, int $number, bool $isReply, string $body): void {
-		$line = ($isReply ? '💬 ' : '📍 ') . $number . ': ' . self::excerpt($body);
+		$this->signal->sendPhotoNotes($token, $authorization);
+		try {
+			$line = ($isReply ? '💬 ' : '📍 ') . $number . ': ' . self::excerpt($body);
+			$this->announceInTalk($token, $authorization, $author, $messageId, $scope, $pinId, $line);
+		} catch (\Throwable $e) {
+			$this->logger->info('Photo note announcement failed: ' . $e::class, ['app' => 'owntalk_extensions']);
+		}
+	}
+
+	private function announceInTalk(string $token, string $authorization, string $author, int $messageId,
+		string $scope, string $pinId, string $line): void {
 		$key = RoomDocuments::key('photoNoteMessage', $scope, $author);
 		$last = $this->documents->read($key);
 		if (isset($last['id'], $last['text'], $last['at']) && time() - $last['at'] <= self::MERGE_SECONDS) {
