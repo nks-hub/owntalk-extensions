@@ -3,6 +3,11 @@
 All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.12.0 - 2026-12-15
+
+- When you add a pin or reply to a photo, `notify_push` can now tell other devices to refresh the discussion. The `owntalk_photo_notes` event contains only the room token.
+- Each new post triggers one event, even when Talk combines several posts into one message or rejects the message. Retrying a saved post sends no extra event. Clients can still poll for changes without `notify_push`.
+
 ## 0.11.0 - 2026-12-14
 
 - A new pin or reply on a photo is told to the conversation with a Talk message from its author. It quotes the photo, so people on the web and in other Talk clients see it too. Posts within two minutes are joined into one message.
