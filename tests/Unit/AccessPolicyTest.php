@@ -53,6 +53,16 @@ final class AccessPolicyTest extends TestCase {
 		self::assertSame($expected, (new AccessPolicy())->canEditShared($ctx, $policy, $rolesConfigured || $ctx->roleSource === Ctx::ROLE_SOURCE_TALK_OCS));
 	}
 
+	public function testNobodyWritesToTheChatOfAReadOnlyConversation(): void {
+		$policy = new AccessPolicy();
+		foreach ([[1, 1], [2, 1], [2, 2], [3, 2], [6, 1]] as [$roomType, $participantType]) {
+			self::assertTrue($policy->canWriteChat(self::roles($roomType, $participantType)));
+			self::assertFalse($policy->canWriteChat(self::roles($roomType, $participantType, readOnly: 1)));
+		}
+		self::assertTrue($policy->canWriteChat(self::roles(2, 3)));
+		self::assertFalse($policy->canWriteChat(self::roles(2, 3, 254 & ~128)));
+	}
+
 	public function testReadNeedsMembership(): void {
 		$policy = new AccessPolicy();
 		self::assertTrue($policy->canRead(self::roles(2, 3)));

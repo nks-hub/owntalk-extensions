@@ -77,7 +77,7 @@ final class RoomToolsController extends OCSController {
 			if ($list === null) {
 				return new DataResponse([], 404);
 			}
-			$editable = $this->policy->canEditShared($ctx, AccessPolicy::POLICY_CHAT, true);
+			$editable = $this->policy->canWriteChat($ctx);
 			if ($item !== null) {
 				if (!$editable) {
 					return new DataResponse([], 403);

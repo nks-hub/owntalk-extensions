@@ -61,6 +61,14 @@ final class AccessPolicy {
 		};
 	}
 
+	/**
+	 * Talk lets nobody write in a read-only conversation, moderators included, so the tools
+	 * on its messages refuse them too. Settings keep the moderators' exception.
+	 */
+	public function canWriteChat(RoomAccessContext $ctx): bool {
+		return $ctx->readOnly !== 1 && $this->canEditShared($ctx, self::POLICY_CHAT, true);
+	}
+
 	private function canEditGroup(RoomAccessContext $ctx, string $policy, bool $isModerator): bool {
 		if ($isModerator) {
 			return true;
