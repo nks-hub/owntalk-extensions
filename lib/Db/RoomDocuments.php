@@ -80,6 +80,12 @@ class RoomDocuments {
 			'owner_id' => $owner, 'fingerprint' => $fingerprint]);
 	}
 
+	public function deleteAll(): void {
+		foreach ([self::DOCUMENTS, self::OPERATIONS] as $table) {
+			$this->db->getQueryBuilder()->delete($table)->executeStatement();
+		}
+	}
+
 	public function purgeOwner(string $owner): void {
 		$this->db->beginTransaction();
 		try {

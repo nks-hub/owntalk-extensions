@@ -50,6 +50,10 @@ class StickerPayloads {
 			->andWhere($q->expr()->eq('digest', $q->createNamedParameter($id)))->executeStatement();
 	}
 
+	public function deleteAll(): void {
+		$this->db->getQueryBuilder()->delete(self::TABLE)->executeStatement();
+	}
+
 	public function purge(string $scope): void {
 		$q = $this->db->getQueryBuilder();
 		$q->delete(self::TABLE)->where($q->expr()->eq('owner_key', $q->createNamedParameter($scope)))

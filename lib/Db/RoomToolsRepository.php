@@ -85,6 +85,12 @@ class RoomToolsRepository {
 		return $this->delete('owntalk_followups', $keys) > 0;
 	}
 
+	public function deleteAll(): void {
+		foreach (['owntalk_checks', 'owntalk_followups'] as $table) {
+			$this->db->getQueryBuilder()->delete($table)->executeStatement();
+		}
+	}
+
 	public function purgeOwner(string $owner): void {
 		$this->delete('owntalk_followups', ['owner_id' => $owner]);
 	}
