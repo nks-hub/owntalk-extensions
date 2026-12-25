@@ -161,7 +161,7 @@ final class RoomDocumentController extends OCSController {
 	#[ApiRoute(verb: 'GET', url: '/api/v1/room/{token}/stickers')]
 	public function stickerPlacements(string $token, mixed $targetIds = ''): DataResponse {
 		return $this->request($token, fn ($owner, $auth, $ctx) => $this->stickers->list(
-			$owner, $auth, $token, $targetIds, $this->policy->canEditShared($ctx, AccessPolicy::POLICY_CHAT, true)));
+			$owner, $auth, $token, $targetIds, $this->policy->canWriteChat($ctx)));
 	}
 
 	#[NoAdminRequired]
@@ -185,7 +185,7 @@ final class RoomDocumentController extends OCSController {
 	#[ApiRoute(verb: 'GET', url: '/api/v1/room/{token}/sticker-layers')]
 	public function stickerLayers(string $token, mixed $targetIds = ''): DataResponse {
 		return $this->request($token, fn ($owner, $auth, $ctx) => $this->layers->list(
-			$owner, $auth, $token, $targetIds, $this->policy->canEditShared($ctx, AccessPolicy::POLICY_CHAT, true)));
+			$owner, $auth, $token, $targetIds, $this->policy->canWriteChat($ctx)));
 	}
 
 	#[NoAdminRequired]
@@ -222,7 +222,7 @@ final class RoomDocumentController extends OCSController {
 
 	private function writeSticker(string $token, callable $write): DataResponse {
 		return $this->request($token, function ($owner, $auth, $ctx) use ($write) {
-			if (!$this->policy->canEditShared($ctx, AccessPolicy::POLICY_CHAT, true)) {
+			if (!$this->policy->canWriteChat($ctx)) {
 				throw new RoomToolException(403);
 			}
 			return $write($owner, $auth);
@@ -234,11 +234,11 @@ final class RoomDocumentController extends OCSController {
 			$message = $this->talk->contextMessage($token, $messageId, $auth);
 			$current = $this->photos->version($owner, $message, $fileId, $version);
 			$scope = PhotoNotes::scope($token, $messageId, $fileId, $current);
-			$canEdit = $this->policy->canEditShared($ctx, AccessPolicy::POLICY_CHAT, true);
+			$canEdit = $this->policy->canWriteChat($ctx);
 			if ($write !== null && !$canEdit) {
 				throw new RoomToolException(403);
 			}
-			$notes = $write === null ? $this->photos->notes($scope) : $write($scope, $owner, $auth);
+			$notes = $write === null ? $this->photos->notes($scope) : $write($scope, $owner, $auth, $ctx);
 			return ['version' => $current, 'canEdit' => $canEdit, 'notes' => $notes];
 		});
 	}
@@ -263,13 +263,13 @@ final class RoomDocumentController extends OCSController {
 	#[ApiRoute(verb: 'POST', url: '/api/v1/room/{token}/photo/{messageId}/{fileId}/notes')]
 	public function addNote(string $token, int $messageId, int $fileId, string $version, string $requestId, mixed $x, mixed $y, string $body): DataResponse {
 		return $this->photo($token, $messageId, $fileId, $version,
-			function ($scope, $owner, $auth) use ($token, $messageId, $requestId, $body, $x, $y) {
+			function ($scope, $owner, $auth, $ctx) use ($messageId, $requestId, $body, $x, $y) {
 				if (!is_numeric($x) || !is_numeric($y)) {
 					throw new RoomToolException(400);
 				}
 				$saved = $this->photos->write($scope, $owner, $requestId, $body, null, (float)$x, (float)$y);
 				if ($saved['number'] !== null) {
-					$this->messages->announce($token, $auth, $owner, $messageId, $scope, $requestId, $saved['number'], false, $body);
+					$this->messages->announce($ctx, $auth, $owner, $messageId, $scope, $requestId, $saved['number'], false, $body);
 				}
 				return $saved['notes'];
 			});
@@ -280,10 +280,10 @@ final class RoomDocumentController extends OCSController {
 	#[ApiRoute(verb: 'POST', url: '/api/v1/room/{token}/photo/{messageId}/{fileId}/notes/{noteId}/replies')]
 	public function reply(string $token, int $messageId, int $fileId, string $noteId, string $version, string $requestId, string $body): DataResponse {
 		return $this->photo($token, $messageId, $fileId, $version,
-			function ($scope, $owner, $auth) use ($token, $messageId, $noteId, $requestId, $body) {
+			function ($scope, $owner, $auth, $ctx) use ($messageId, $noteId, $requestId, $body) {
 				$saved = $this->photos->write($scope, $owner, $requestId, $body, $noteId, null, null);
 				if ($saved['number'] !== null) {
-					$this->messages->announce($token, $auth, $owner, $messageId, $scope, $noteId, $saved['number'], true, $body);
+					$this->messages->announce($ctx, $auth, $owner, $messageId, $scope, $noteId, $saved['number'], true, $body);
 				}
 				return $saved['notes'];
 			});

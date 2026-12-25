@@ -26,7 +26,8 @@ use Psr\Log\LoggerInterface;
 class TalkOcsClient {
 	private const MAX_BODY_BYTES = 262144;
 	private const MAX_PARTICIPANTS_BYTES = 2097152;
-	private const MAX_PARTICIPANTS = 1000;
+	private const PARTICIPANT_SELF_JOINED = 5;
+	private const PERMISSION_LOBBY_IGNORE = 8;
 	private const CACHE_TTL = 15;
 
 	private ?ICache $cache;
@@ -87,46 +88,61 @@ class TalkOcsClient {
 	 * User IDs of the conversation's participants as the caller sees them, or null when
 	 * Talk cannot be asked. Used only to address change signals, never for access.
 	 *
+	 * Users who only followed a public link are left out: this app answers them with 404.
+	 *
+	 * @param bool $skipLobby leave out users waiting in the lobby
 	 * @return list<string>|null
 	 */
-	public function participantUserIds(string $token, string $authorization, ?int $timeout = null): ?array {
+	public function participantUserIds(string $token, string $authorization, bool $skipLobby = false): ?array {
 		$origin = $this->origin();
-		if ($origin === null || !preg_match('/^(Basic|Bearer) [A-Za-z0-9+\/=._~-]+$/D', $authorization)) {
+		if ($origin === null || !preg_match(RoomAccess::TOKEN_PATTERN, $token)
+			|| !preg_match('/^(Basic|Bearer) [A-Za-z0-9+\/=._~-]+$/D', $authorization)) {
 			return null;
 		}
-		try {
-			$response = $this->clientService->newClient()->get(
-				$origin . '/ocs/v2.php/apps/spreed/api/v4/room/' . rawurlencode($token) . '/participants',
-				$this->options($authorization, $timeout),
-			);
-		} catch (\Throwable $e) {
-			$this->logger->info('Talk OCS participant lookup failed: ' . $e::class, ['app' => 'owntalk_extensions']);
-			return null;
+		$api = $origin . '/ocs/v2.php/apps/spreed/api';
+		[$status, $list] = $this->fetchList($api . '/v4/room/' . $token . '/participants', $authorization);
+		if ($status === 403) {
+			// Talk 25 shows the participants of a channel only to its moderators. Members who
+			// may write there still get everybody from the mention search.
+			[$status, $list] = $this->fetchList($api . '/v1/chat/' . $token . '/mentions?search=', $authorization);
 		}
-		$body = $response->getBody();
-		if ($response->getStatusCode() !== 200 || !\is_string($body) || \strlen($body) > self::MAX_PARTICIPANTS_BYTES) {
-			return null;
-		}
-		try {
-			$json = json_decode($body, true, 16, JSON_THROW_ON_ERROR);
-		} catch (\JsonException) {
-			return null;
-		}
-		$list = $json['ocs']['data'] ?? null;
-		if (!\is_array($list) || !array_is_list($list)) {
+		if ($list === null) {
+			$this->logger->warning('Change signal not sent, Talk gave no participant list: HTTP ' . $status, ['app' => 'owntalk_extensions']);
 			return null;
 		}
 		$users = [];
-		foreach ($list as $participant) {
-			if (\is_array($participant) && ($participant['actorType'] ?? null) === 'users'
-				&& \is_string($participant['actorId'] ?? null) && $participant['actorId'] !== '') {
-				$users[$participant['actorId']] = true;
+		foreach ($list as $row) {
+			$id = $row['actorId'] ?? $row['id'] ?? null;
+			if (($row['actorType'] ?? $row['source'] ?? null) !== 'users' || !\is_string($id) || $id === ''
+				|| ($row['participantType'] ?? null) === self::PARTICIPANT_SELF_JOINED
+				|| ($skipLobby && (($row['permissions'] ?? 0) & self::PERMISSION_LOBBY_IGNORE) === 0)) {
+				continue;
 			}
-			if (\count($users) >= self::MAX_PARTICIPANTS) {
-				break;
-			}
+			$users[$id] = true;
 		}
-		return array_keys($users);
+		// PHP turns numeric array keys into integers, notify_push accepts only strings.
+		return array_map('strval', array_keys($users));
+	}
+
+	/** @return array{int, list<array<string, mixed>>|null} HTTP status (0 without an answer) and the rows */
+	private function fetchList(string $url, string $authorization): array {
+		try {
+			$response = $this->clientService->newClient()->get($url, $this->options($authorization));
+		} catch (\Throwable $e) {
+			$this->logger->info('Talk OCS participant lookup failed: ' . $e::class, ['app' => 'owntalk_extensions']);
+			return [0, null];
+		}
+		$status = $response->getStatusCode();
+		$body = $response->getBody();
+		if ($status !== 200 || !\is_string($body)) {
+			return [$status, null];
+		}
+		if (\strlen($body) > self::MAX_PARTICIPANTS_BYTES) {
+			$this->logger->info('Talk OCS participant list is over 2 MiB', ['app' => 'owntalk_extensions']);
+			return [$status, null];
+		}
+		$list = json_decode($body, true, 16)['ocs']['data'] ?? null;
+		return [$status, \is_array($list) && array_is_list($list) ? array_filter($list, 'is_array') : null];
 	}
 
 	/** Reads only a message Talk exposes to the authenticated participant. */
@@ -180,20 +196,29 @@ class TalkOcsClient {
 	/**
 	 * Posts $text as the caller, quoting $replyTo.
 	 *
-	 * @return int|null the new message's ID, or null when Talk did not take it
+	 * @return array<string, mixed>|null the new message, or null when Talk refused it
+	 * @throws AccessException when Talk did not say whether it took the message
 	 */
-	public function postMessage(string $token, string $authorization, string $text, int $replyTo, string $referenceId): ?int {
-		$data = $this->write('post', $token, '', $authorization,
+	public function postMessage(string $token, string $authorization, string $text, int $replyTo, string $referenceId): ?array {
+		return $this->write('post', $token, '', $authorization,
 			['message' => $text, 'replyTo' => $replyTo, 'referenceId' => $referenceId]);
-		return \is_int($data['id'] ?? null) ? $data['id'] : null;
 	}
 
-	/** Replaces the text of the caller's own message. */
-	public function editMessage(string $token, string $authorization, int $id, string $text): bool {
-		return $this->write('put', $token, '/' . $id, $authorization, ['message' => $text]) !== null;
+	/**
+	 * Replaces the text of the caller's own message.
+	 *
+	 * @return array<string, mixed>|null the edited message, or null when Talk refused the edit
+	 * @throws AccessException when Talk did not say whether it saved the edit
+	 */
+	public function editMessage(string $token, string $authorization, int $id, string $text): ?array {
+		$notice = $this->write('put', $token, '/' . $id, $authorization, ['message' => $text]);
+		return $notice === null ? null : $notice['parent'] ?? throw new AccessException(AccessException::TALK_UNAVAILABLE);
 	}
 
-	/** @param array<string, mixed> $body */
+	/**
+	 * @param array<string, mixed> $body
+	 * @return array<string, mixed>|null
+	 */
 	private function write(string $method, string $token, string $path, string $authorization, array $body): ?array {
 		$origin = $this->origin();
 		if ($origin === null || !preg_match(RoomAccess::TOKEN_PATTERN, $token)
@@ -206,29 +231,33 @@ class TalkOcsClient {
 				$this->options($authorization) + ['json' => $body]);
 			$status = $response->getStatusCode();
 			$content = $response->getBody();
-			if ($status < 200 || $status > 299 || !\is_string($content) || \strlen($content) > self::MAX_PARTICIPANTS_BYTES) {
-				$this->logger->info('Talk did not take a photo note message: HTTP ' . $status, ['app' => 'owntalk_extensions']);
-				return null;
-			}
-			$data = json_decode($content, true, 32, JSON_THROW_ON_ERROR)['ocs']['data'] ?? null;
-			return \is_array($data) ? $data : null;
 		} catch (\Throwable $e) {
 			$this->logger->info('Talk message for a photo note failed: ' . $e::class, ['app' => 'owntalk_extensions']);
+			throw new AccessException(AccessException::TALK_UNAVAILABLE);
+		}
+		if ($status >= 300 && $status < 500) {
+			$this->logger->info('Talk did not take a photo note message: HTTP ' . $status, ['app' => 'owntalk_extensions']);
 			return null;
 		}
+		$data = \is_string($content) && \strlen($content) <= self::MAX_PARTICIPANTS_BYTES
+			? json_decode($content, true, 32)['ocs']['data'] ?? null
+			: null;
+		if ($status < 200 || $status > 299 || !\is_array($data)) {
+			throw new AccessException(AccessException::TALK_UNAVAILABLE);
+		}
+		return $data;
 	}
 
 	/** @return array<string, mixed> */
-	private function options(string $authorization, ?int $timeout = null): array {
-		$timeout ??= 3;
+	private function options(string $authorization): array {
 		return [
 			'headers' => [
 				'Authorization' => $authorization,
 				'OCS-APIRequest' => 'true',
 				'Accept' => 'application/json',
 			],
-			'timeout' => $timeout,
-			'connect_timeout' => min(2, $timeout),
+			'timeout' => 3,
+			'connect_timeout' => 2,
 			'allow_redirects' => false,
 			'http_errors' => false,
 			// An empty proxy disables the instance-wide "proxy" setting for this call.

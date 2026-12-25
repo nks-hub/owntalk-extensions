@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\OwnTalkExtensions\Service;
 
 use OCA\OwnTalkExtensions\Db\RoomDocuments;
+use OCA\OwnTalkExtensions\Exception\AccessException;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -15,7 +16,8 @@ use Psr\Log\LoggerInterface;
  * author that quotes the photo. Every Talk client shows it; OwnTalk recognizes the
  * reference ID and draws it as one line that opens the pin.
  *
- * The room signal and the Talk message are independent. Both follow a committed post.
+ * The room signal and the Talk message are independent. Both follow a committed post. The
+ * message goes first: a Redis server that hangs would hold it back for a minute.
  */
 final class PhotoNoteMessages {
 	public const REFERENCE = 'owntalk-pin-';
@@ -28,36 +30,80 @@ final class PhotoNoteMessages {
 		private ChangeSignal $signal, private LoggerInterface $logger) {
 	}
 
-	public function announce(string $token, string $authorization, string $author, int $messageId,
+	public function announce(RoomAccessContext $room, string $authorization, string $author, int $messageId,
 		string $scope, string $pinId, int $number, bool $isReply, string $body): void {
-		$this->signal->sendPhotoNotes($token, $authorization);
 		try {
 			$line = ($isReply ? '💬 ' : '📍 ') . $number . ': ' . self::excerpt($body);
-			$this->announceInTalk($token, $authorization, $author, $messageId, $scope, $pinId, $line);
+			$this->announceInTalk($room->token, $authorization, $author, $messageId, $scope, $pinId, $line);
 		} catch (\Throwable $e) {
-			$this->logger->info('Photo note announcement failed: ' . $e::class, ['app' => 'owntalk_extensions']);
+			// The trace would carry the caller's Authorization header.
+			$this->logger->warning('Photo note announcement failed: ' . $e::class, ['app' => 'owntalk_extensions']);
 		}
+		$this->signal->sendPhotoNotes($room->token, $authorization, $room->lobbyActive);
 	}
 
 	private function announceInTalk(string $token, string $authorization, string $author, int $messageId,
 		string $scope, string $pinId, string $line): void {
 		$key = RoomDocuments::key('photoNoteMessage', $scope, $author);
-		$last = $this->documents->read($key);
-		if (isset($last['id'], $last['text'], $last['at']) && time() - $last['at'] <= self::MERGE_SECONDS) {
-			$text = $last['text'] . "\n" . $line;
-			if (mb_strlen($text) <= self::MAX_TEXT && $this->talk->editMessage($token, $authorization, $last['id'], $text)) {
-				$this->remember($key, $author, $last['id'], $text);
+		$last = $this->take($key, $author);
+		$told = isset($last['id'], $last['text'], $last['shown'], $last['at']) && time() - $last['at'] <= self::MERGE_SECONDS
+			? $this->join($token, $authorization, $last, $line)
+			: null;
+		if ($told === null) {
+			$message = $this->talk->postMessage($token, $authorization, $line, $messageId, self::REFERENCE . $pinId);
+			if (!isset($message['id'], $message['message'])) {
 				return;
 			}
+			$told = ['id' => $message['id'], 'text' => $line, 'shown' => $message['message']];
 		}
-		$id = $this->talk->postMessage($token, $authorization, $line, $messageId, self::REFERENCE . $pinId);
-		if ($id !== null) {
-			$this->remember($key, $author, $id, $line);
-		}
+		$this->documents->change($key, $author, null, [], static fn () => $told + ['at' => time()]);
 	}
 
-	private function remember(string $key, string $author, int $id, string $text): void {
-		$this->documents->change($key, $author, null, [], static fn () => ['id' => $id, 'text' => $text, 'at' => time()]);
+	/** Removes the last message's record, so a second post at the same moment cannot join it too. */
+	private function take(string $key, string $author): array {
+		$last = [];
+		$this->documents->change($key, $author, null, [], static function (array $record) use (&$last) {
+			$last = $record;
+			return [];
+		});
+		return $last;
+	}
+
+	/**
+	 * Adds $line to the author's last message.
+	 *
+	 * `shown` is the text as Talk returns it, with mentions replaced by placeholders. When it
+	 * no longer matches, the author has edited the message and it is left alone.
+	 *
+	 * @return array{id: int, text: string, shown: string}|null null when the line needs its own message
+	 */
+	private function join(string $token, string $authorization, array $last, string $line): ?array {
+		$id = $last['id'];
+		$text = $last['text'] . "\n" . $line;
+		if (mb_strlen($text) > self::MAX_TEXT || $this->shownText($token, $authorization, $id) !== $last['shown']) {
+			return null;
+		}
+		try {
+			$shown = $this->talk->editMessage($token, $authorization, $id, $text)['message'] ?? null;
+		} catch (AccessException) {
+			// Talk saves an edit before it calls its signaling server and bots, which can time out.
+			$shown = $this->shownText($token, $authorization, $id);
+			if ($shown === $last['shown']) {
+				return null;
+			}
+		}
+		return $shown === null ? null : compact('id', 'text', 'shown');
+	}
+
+	private function shownText(string $token, string $authorization, int $id): ?string {
+		try {
+			return $this->talk->contextMessage($token, $id, $authorization)['message'] ?? null;
+		} catch (AccessException $e) {
+			if ($e->reason !== AccessException::NOT_FOUND) {
+				throw $e;
+			}
+			return null;
+		}
 	}
 
 	private static function excerpt(string $body): string {

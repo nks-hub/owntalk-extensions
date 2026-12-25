@@ -40,9 +40,14 @@ final class RoomDocumentControllerTest extends TestCase {
 	/** @var list<array{string, mixed, string}> Talk writes in order: kind, quoted or edited ID, text */
 	private array $posted = [];
 	private array $signals = [];
+	private bool $signalledLobby = false;
 	private bool $talkThrows = false;
 	private bool $talkTakesMessages = true;
 	private bool $talkTakesEdits = true;
+	/** An edit Talk answers too late: null for an ordinary answer, else whether it was saved */
+	private ?bool $lateEditSaved = null;
+	private int $readOnly = 0;
+	private bool $lobby = false;
 
 	protected function setUp(): void {
 		$state = $ops = [];
@@ -75,7 +80,8 @@ final class RoomDocumentControllerTest extends TestCase {
 			if (!$this->member) {
 				throw new AccessException(AccessException::NOT_FOUND);
 			}
-			return new RoomAccessContext($token, true, RoomAccessContext::ROLE_SOURCE_TALK_OCS, 2, 3, $this->editable ? 128 : 0);
+			return new RoomAccessContext($token, true, RoomAccessContext::ROLE_SOURCE_TALK_OCS, 2,
+				$this->readOnly === 1 || $this->lobby ? 2 : 3, $this->editable ? 128 : 0, $this->readOnly, false, $this->lobby);
 		});
 		$this->visible = [
 			7 => ['isThread' => true, 'threadId' => 7],
@@ -93,14 +99,22 @@ final class RoomDocumentControllerTest extends TestCase {
 				return null;
 			}
 			$this->posted[] = ['post', $replyTo, $text, $reference];
-			return 1000 + count($this->posted);
+			$id = 1000 + count($this->posted);
+			// Talk returns mentions as placeholders.
+			return $this->visible[$id] = ['id' => $id, 'message' => str_replace('@bob', '{mention-user1}', $text)];
 		});
 		$talk->method('editMessage')->willReturnCallback(function ($room, $auth, $id, $text) {
 			if (!$this->talkTakesEdits) {
-				return false;
+				return null;
 			}
-			$this->posted[] = ['edit', $id, $text];
-			return true;
+			if ($this->lateEditSaved !== false) {
+				$this->posted[] = ['edit', $id, $text];
+				$this->visible[$id]['message'] = str_replace('@bob', '{mention-user1}', $text);
+			}
+			if ($this->lateEditSaved !== null) {
+				throw new AccessException(AccessException::TALK_UNAVAILABLE);
+			}
+			return $this->visible[$id];
 		});
 		$file = $this->createStub(File::class);
 		$file->method('isReadable')->willReturnCallback(fn () => $this->readable);
@@ -109,8 +123,9 @@ final class RoomDocumentControllerTest extends TestCase {
 		$files = $this->createStub(PhotoFileAccess::class);
 		$files->method('forUser')->willReturnCallback(fn ($owner, $id) => $owner === $this->owner && $id === 12 ? $file : null);
 		$signal = $this->createStub(ChangeSignal::class);
-		$signal->method('sendPhotoNotes')->willReturnCallback(function ($room, $auth) {
+		$signal->method('sendPhotoNotes')->willReturnCallback(function ($room, $auth, $lobbyActive) {
 			$this->signals[] = [$room, $auth];
+			$this->signalledLobby = $lobbyActive;
 			return 2;
 		});
 		$this->api = new RoomDocumentController($request, $users, $rooms, $talk, new AccessPolicy(),
@@ -210,6 +225,48 @@ final class RoomDocumentControllerTest extends TestCase {
 		$this->api->addNote('room1', 8, 12, 'v1', self::C, 0.2, 0.9, 'Three');
 		self::assertSame(['📍 2: Two', '📍 3: Three'], array_column($this->posted, 2));
 		self::assertCount(3, $this->api->photoNotes('room1', 8, 12)->getData()['notes']);
+	}
+
+	public function testAMessageItsAuthorEditedOrDeletedIsLeftAlone(): void {
+		$add = fn (string $id, string $body) => $this->api->addNote('room1', 8, 12, 'v1', $id, 0.2, 0.9, $body);
+		$add(self::A, 'Door code is 4711');
+		$this->visible[1001]['message'] = '(removed)';
+		$add(self::B, 'Two');
+		self::assertSame(['post', 8, '📍 2: Two', 'owntalk-pin-' . self::B], $this->posted[1]);
+		self::assertSame('(removed)', $this->visible[1001]['message']);
+		unset($this->visible[1002]);
+		$add(self::C, 'Three');
+		self::assertSame(['post', 8, '📍 3: Three', 'owntalk-pin-' . self::C], $this->posted[2]);
+	}
+
+	public function testPostsWithMentionsAreStillJoined(): void {
+		$this->api->addNote('room1', 8, 12, 'v1', self::A, 0.2, 0.9, 'Look @bob');
+		$this->api->addNote('room1', 8, 12, 'v1', self::B, 0.2, 0.9, 'Here @bob');
+		self::assertSame(['edit', 1001, "📍 1: Look @bob\n📍 2: Here @bob"], $this->posted[1]);
+	}
+
+	public function testAnEditWithoutAnAnswerIsPostedAgainOnlyWhenTalkDidNotSaveIt(): void {
+		$add = fn (string $id, string $body) => $this->api->addNote('room1', 8, 12, 'v1', $id, 0.2, 0.9, $body);
+		$add(self::A, 'One');
+		$this->lateEditSaved = true;
+		$add(self::B, 'Two');
+		self::assertSame(['post', 'edit'], array_column($this->posted, 0));
+		$this->lateEditSaved = false;
+		$add(self::C, 'Three');
+		self::assertSame(['📍 1: One', "📍 1: One\n📍 2: Two", '📍 3: Three'], array_column($this->posted, 2));
+	}
+
+	public function testModeratorsCannotPinInAReadOnlyConversation(): void {
+		$this->readOnly = 1;
+		self::assertFalse($this->api->photoNotes('room1', 8, 12)->getData()['canEdit']);
+		self::assertSame(403, $this->api->addNote('room1', 8, 12, 'v1', self::A, 0.2, 0.9, 'Here')->getStatus());
+		self::assertSame([], $this->posted);
+	}
+
+	public function testTheSignalKnowsThatTheLobbyIsOn(): void {
+		$this->lobby = true;
+		self::assertSame(200, $this->api->addNote('room1', 8, 12, 'v1', self::A, 0.2, 0.9, 'Here')->getStatus());
+		self::assertTrue($this->signalledLobby);
 	}
 
 	public function testTalkFailureLeavesTheSavedPostAndItsSignalIntact(): void {

@@ -15,6 +15,22 @@ use OCP\IUserSession;
 use PHPUnit\Framework\TestCase;
 
 final class RoomToolsCapabilitiesTest extends TestCase {
+	public function testNotifyPushIsListedOnlyWhenItCanDeliver(): void {
+		$users = $this->createStub(IUserSession::class);
+		$users->method('getUser')->willReturn($this->createStub(IUser::class));
+		$rooms = $this->createStub(RoomAccess::class);
+		$rooms->method('isTalkAvailable')->willReturn(true);
+		$talk = $this->createStub(TalkOcsClient::class);
+		$talk->method('origin')->willReturn('https://cloud.example');
+		foreach ([true, false] as $available) {
+			$signal = $this->createStub(ChangeSignal::class);
+			$signal->method('isAvailable')->willReturn($available);
+			$cap = new Capabilities($this->createStub(IAppManager::class), $users, $rooms, $this->createStub(FieldRegistry::class),
+				$talk, $signal);
+			self::assertSame($available, in_array('signal.notifyPush', $cap->getCapabilities()['owntalk_extensions']['features'], true));
+		}
+	}
+
 	public function testVersionAndFlagsAdvertiseRoomToolsOnlyWithTalkRoleLookup(): void {
 		$info = simplexml_load_file(dirname(__DIR__, 2) . '/appinfo/info.xml');
 		$version = (string)$info->version;

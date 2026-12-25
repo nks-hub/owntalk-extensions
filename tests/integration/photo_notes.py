@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """Check photo notes, their summary and their Talk messages on a disposable server."""
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 from acl_test import ADMIN, EXT, TALK, add, call, new_user, room
@@ -52,11 +53,32 @@ def exercise(author, peer, outsider, token, message, file):
         assert (item["last"]["pinId"], item["last"]["id"], item["last"]["author"]) == (second, reply, peer[0])
         assert item["last"]["createdAt"] > 0
 
+    status(call("PUT", f"{CHAT}/{token}/{newest['id']}", peer, {"message": "Edited by hand"}), (200, 202), "Edit the message")
+    status(call("POST", f"{notes}/{second}/replies", peer,
+                {"version": version, "requestId": str(uuid4()), "body": f"Ask @{author[0]}"}), 200, "Reply after an edit")
+    status(call("POST", f"{notes}/{second}/replies", peer,
+                {"version": version, "requestId": str(uuid4()), "body": "Done"}), 200, "Reply after a mention")
+    latest, edited = announcements(token, author)[:2]
+    assert edited["message"] == "Edited by hand", "A message changed by its author stays as it is"
+    assert latest["message"].startswith("💬 2: Ask {mention-") and latest["message"].endswith("}\n💬 2: Done")
+
+    def together(text):
+        return status(call("POST", notes, author, {**pin, "requestId": str(uuid4()), "body": text}), 200, "Pins at once")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(together, ["Left", "Right", "Top", "Bottom"]))
+    told_texts = "\n".join(message["message"] for message in announcements(token, peer))
+    assert all(told_texts.count(f": {text}") == 1 for text in ("Left", "Right", "Top", "Bottom")), told_texts
+
+    status(call("PUT", f"{TALK}/room/{token}/read-only", author, {"state": 1}), 200, "Read-only conversation")
+    assert status(call("GET", notes, author), 200, "Moderator reads")["canEdit"] is False
+    status(call("POST", notes, author, {**pin, "requestId": str(uuid4())}), 403, "Moderator cannot pin there")
+    status(call("PUT", f"{TALK}/room/{token}/read-only", author, {"state": 0}), 200, "Writable again")
+
     status(call("DELETE", f"{CHAT}/{token}/{newest['id']}", peer), (200, 202), "Delete the told message")
-    assert status(call("GET", summary, author), 200, "Notes outlive it")["items"][0]["replies"] == 1
+    assert status(call("GET", summary, author), 200, "Notes outlive it")["items"][0]["replies"] == 3
     status(call("DELETE", f"{CHAT}/{token}/{message}", author), (200, 202), "Delete the photo message")
     assert status(call("GET", summary, peer), 200, "Deleted photo is left out") == {"items": []}
-    print("PASS pins, replies, summary, joined message, repeated request, ACL, deletion")
+    print("PASS pins, replies, summary, joined message, manual edit, pins at once, read-only, repeated request, ACL, deletion")
 
 
 def main():

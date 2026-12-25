@@ -8,6 +8,7 @@ declare(strict_types=1);
 namespace OCA\OwnTalkExtensions\Service;
 
 use OCP\App\IAppManager;
+use OCP\IAppConfig;
 use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
@@ -22,14 +23,17 @@ class ChangeSignal {
 
 	public function __construct(
 		private IAppManager $appManager,
+		private IAppConfig $appConfig,
 		private ContainerInterface $container,
 		private TalkOcsClient $talk,
 		private LoggerInterface $logger,
 	) {
 	}
 
+	/** `occ notify_push:setup` writes the endpoint; before that no client can connect. */
 	public function isAvailable(): bool {
-		return $this->appManager->isEnabledForAnyone('notify_push') && interface_exists(self::QUEUE);
+		return $this->appManager->isEnabledForAnyone('notify_push') && interface_exists(self::QUEUE)
+			&& $this->appConfig->getValueString('notify_push', 'base_endpoint') !== '';
 	}
 
 	/**
@@ -39,18 +43,20 @@ class ChangeSignal {
 		return $this->broadcast($authorization, self::MESSAGE, ['token' => $token, 'revision' => $revision]);
 	}
 
-	public function sendPhotoNotes(string $token, string $authorization): int {
-		// The same request also posts a Talk message. Bound the extra lookup.
-		return $this->broadcast($authorization, self::PHOTO_NOTES, ['token' => $token], lookupTimeout: 1);
+	public function sendPhotoNotes(string $token, string $authorization, bool $lobbyActive): int {
+		return $this->broadcast($authorization, self::PHOTO_NOTES, ['token' => $token], $lobbyActive);
 	}
 
-	/** @param array{token: string, revision?: int} $body */
-	private function broadcast(string $authorization, string $message, array $body, ?int $lookupTimeout = null): int {
+	/**
+	 * @param array{token: string, revision?: int} $body
+	 * @param bool $skipLobby leave out users waiting in the lobby
+	 */
+	private function broadcast(string $authorization, string $message, array $body, bool $skipLobby = false): int {
 		try {
 			if (!$this->isAvailable()) {
 				return 0;
 			}
-			$users = $this->talk->participantUserIds($body['token'], $authorization, $lookupTimeout);
+			$users = $this->talk->participantUserIds($body['token'], $authorization, $skipLobby);
 			if ($users === null || $users === []) {
 				return 0;
 			}
@@ -63,7 +69,7 @@ class ChangeSignal {
 				]);
 			}
 		} catch (\Throwable $e) {
-			$this->logger->info('notify_push signal failed: ' . $e::class, ['app' => 'owntalk_extensions']);
+			$this->logger->warning('notify_push signal failed: ' . $e::class, ['app' => 'owntalk_extensions']);
 			return 0;
 		}
 		return \count($users);
