@@ -19,12 +19,12 @@ Nextcloud app that stores shared per-conversation settings for Nextcloud Talk (c
 - 📝 **Draft handoff** - transfer a draft with its quoted message to another device and keep both versions if they diverge
 - 📍 **Photo notes** - pin a discussion to a point on a shared photo and reply to it; a Talk message from the author tells the conversation
 - 🏷️ **Sticker placements** - position an image reply on the Talk message it quotes
-- 🔒 **Talk-based access control** - every request checks current Talk membership through Nextcloud's public collaboration resource API and the caller's Talk role through the Talk OCS API; nothing is cached between requests
-- ⚡ **Instant updates** - with the `notify_push` app installed, a change reaches the other participants' OwnTalk at once instead of on the next poll
+- 🔒 **Talk-based access control** - every request checks current Talk membership through Nextcloud's public collaboration resource API and the caller's Talk role through the Talk OCS API; reads may reuse a role for up to 15 s, writes never do
+- ⚡ **Instant updates** - with the `notify_push` app set up, changed conversation settings and new photo notes reach the other participants' OwnTalk at once; everything else arrives with the next poll
 - 🔁 **Concurrent edits** - revisions with `If-Match`; two people changing different fields both succeed, the same field returns `412`
 - 🧩 **Optional** - without this app OwnTalk works as before and hides the extra settings; other Talk clients ignore the data
 
-The app reads selected Talk messages to verify access and identify checklist items or shared files. It checks later messages before delivering a conditional reminder. Private handoff drafts and discussions on photos store the text you enter. A new post on a photo is also sent to the conversation as a Talk message from its author. The server also stores GIF IDs, settings, checked item hashes and reminder deadlines. It does not keep copies of Talk messages, photos, GIF files, push tokens or credentials.
+The app reads selected Talk messages to verify access and identify checklist items or shared files. It checks later messages before delivering a conditional reminder. Private handoff drafts and discussions on photos store the text you enter. A new post on a photo is also sent to the conversation as a Talk message from its author. The server also stores GIF IDs, settings, checked item hashes and reminder deadlines. Apart from its own last message about a photo note, it does not keep copies of Talk messages. It does not store shared photos, GIF files, push tokens or credentials.
 
 ## Requirements
 
@@ -60,7 +60,9 @@ occ config:app:set owntalk_extensions image_quota_bytes --value=2147483648 --typ
 ```
 
 Settings of deleted conversations and photos no conversation uses are removed by
-a daily background job, or at once with `occ owntalk-extensions:cleanup`. Nextcloud runs uninstall steps on every
+a daily background job, or at once with `occ owntalk-extensions:cleanup`. Photo notes,
+stickers and checked items of a deleted conversation can no longer be opened, but stay
+in the database until `cleanup --all`, which deletes all data of the app. Nextcloud runs uninstall steps on every
 `app:disable`, so the app keeps its data when disabled or removed; delete it
 explicitly before removing the app:
 
@@ -96,6 +98,10 @@ OT_BASE=http://localhost:8080 OT_ADMIN_USER=admin OT_ADMIN_PASS=... \
 
 Run `python3 tests/integration/sticker_placements.py` with the same environment
 to check a real Talk image reply, the second participant's view, and author permissions.
+
+`signals.py` checks who gets a change signal. It needs `notify_push` set up and
+`OT_QUEUE_CMD`, a command that prints the Redis channel. `cleanup_all.py` needs
+`OT_OCC_CMD` and deletes all data of the app, so run it alone.
 
 For the message tools, run `php tests/integration/room_tools_sqlite.php /path/to/disposable-nextcloud`
 with a Nextcloud 34 server tree and PDO SQLite. It creates a temporary database

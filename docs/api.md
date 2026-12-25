@@ -5,7 +5,7 @@ Base path: `/ocs/v2.php/apps/owntalk_extensions/api/v1`. Every request sends
 other Nextcloud OCS call (app password via Basic auth). Responses use the
 standard OCS envelope `{"ocs": {"meta": {...}, "data": ...}}`.
 
-This document describes 0.8.0.
+This document describes 0.12.1.
 
 ## Capability
 
@@ -14,7 +14,7 @@ is available for the user:
 
 ```json
 "owntalk_extensions": {
-  "version": "0.8.0",
+  "version": "0.12.1",
   "api": 1,
   "features": ["appearance.colors", "appearance.bubbles", "appearance.presets",
                "appearance.image", "composer.quickEmoji", "chat.stickerPlacements", "chat.stickerLayers"],
@@ -178,16 +178,18 @@ except while the lobby is on.
 
 ## Change signal
 
-When `notify_push` and Talk roles are available, `features` includes
-`signal.notifyPush`. The server sends custom events to the conversation's
-local user accounts. A settings `PATCH` or wallpaper upload sends the new
+When `notify_push` is set up and Talk roles are available, `features` includes
+`signal.notifyPush`. The flag does not promise delivery. The server sends custom
+events to the conversation's local user accounts, except those who only followed
+a public link. No event is sent when Talk's participant list is over 2 MiB. A settings `PATCH` or wallpaper upload sends the new
 revision after the write succeeds.
 
 ```
 owntalk_room_settings {"token":"<room token>","revision":<new revision>}
 ```
 
-After saving a new photo pin or reply, the server sends only the room token.
+Since 0.12.0, after saving a new photo pin or reply, the server sends only the
+room token. While the lobby is on, people waiting in it get no photo event.
 
 ```
 owntalk_photo_notes {"token":"<room token>"}
@@ -196,7 +198,8 @@ owntalk_photo_notes {"token":"<room token>"}
 The server attempts delivery even if Talk rejects the chat message. Failed
 writes and repeated requests send no signal. On a photo event, use `GET` to
 refresh the open discussion and visible photo summaries in that room. On a
-settings event, read the settings again. Keep polling because delivery can
+settings event, read the settings again. In large conversations wait a random
+moment first, up to a few seconds, so that all clients do not ask at once. Keep polling because delivery can
 fail and older servers with `signal.notifyPush` only signal settings changes.
 
 ## Message tools (0.6.0)
@@ -221,7 +224,8 @@ bytes, including its line endings. After an edit, a stale revision returns
 identified by their text and occurrence among identical labels, so renaming
 the title or reordering distinct items preserves their state. A different
 label starts unchecked unless it was previously checked in the same message.
-Edits require permission to write in the conversation under the chat policy.
+Edits require permission to write in the conversation. In a read-only
+conversation nobody can edit, moderators included.
 An invalid index returns `400`, a denied edit `403`, and a hidden or invalid
 checklist `404`. The limits are 120 GETs and 60 PUTs per user per minute.
 
@@ -311,7 +315,8 @@ POST `{version,requestId,x,y,body}` to the notes path to pin a comment.
 Coordinates are fractions from 0 to 1 of the displayed, orientation-corrected
 image, measured from its top left before zoom and pan. POST
 `{version,requestId,body}` to `.../notes/{noteId}/replies` to reply. Both
-operations require chat write permission and return the same shape as GET.
+operations require chat write permission, which nobody has in a read-only
+conversation, and return the same shape as GET.
 The request ID becomes the pin or reply ID. Repeating it with the same data
 returns the current discussion without duplicating it. Reusing the ID for
 different data returns `409`. A file replacement starts a new discussion.
@@ -325,7 +330,7 @@ the photo message. `📍 2: text` is pin 2 and `💬 2: text` a reply to it, wit
 the text cut to 280 characters. The message has the reference ID
 `owntalk-pin-{noteId}`, where `noteId` is the pin. Further posts by the same
 author on the same photo within two minutes are added as lines to that
-message. A repeated request sends nothing. The post is kept when Talk does
+message, unless the author has edited or deleted it. A repeated request sends nothing. The post is kept when Talk does
 not take the message.
 
 With `chat.photoNotesSummary`, GET
@@ -383,7 +388,7 @@ The client generates a lowercase UUID v4 for each placement. `digest` is the low
 
 Metadata includes `id`, `targetId`, `digest`, `authorId`, `createdAt` (Unix seconds), the four position values, and `canEdit` for the current caller. Moving a layer preserves its position in the stacking order. A repeated create with the original payload returns its current position. A conflicting create returns 409. Replaying a create after deletion returns 404.
 
-Reading a layer or its bytes requires current access to the target. The author can move or remove a layer while they have permission to send messages in the room.
+Reading a layer or its bytes requires current access to the target. The author can move or remove a layer while they have permission to send messages in the room, so not while it is read-only.
 
 ### Personal sticker collection
 
