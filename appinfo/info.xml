@@ -10,10 +10,10 @@
 	<summary>Shared conversation settings for the OwnTalk client</summary>
 	<description><![CDATA[Stores per-conversation settings for Nextcloud Talk that the standard Talk API does not offer, such as a shared chat background colour, wallpaper or photo, bubble colours and a quick emoji button. The values are shown by the open-source OwnTalk client; other Talk clients ignore them.
 
-Access is checked on every request against the current Talk membership through public Nextcloud interfaces. Shared checklists store hashes of checked items. Conditional reminders store the owner, conversation, message ID and deadline. The app reads relevant Talk messages to check access, checklist content and replies. It does not keep copies of Talk messages, push tokens or credentials. To read the caller's Talk role it forwards the caller's Authorization header to this Nextcloud server's own Talk API, without storing it. Settings are stored on the server and are visible to the server administrator, like Talk chat itself.
+Access is checked on every request against the current Talk membership through public Nextcloud interfaces. Shared checklists store hashes of checked items. Conditional reminders store the owner, conversation, message ID and deadline. The app reads relevant Talk messages to check access, checklist content and replies. Apart from its own last message about a photo note, it does not keep copies of Talk messages, and it stores no push tokens or credentials. To read the caller's Talk role and messages and to announce photo notes, it forwards the caller's Authorization header to this Nextcloud server's own Talk API, without storing it. Settings are stored on the server and are visible to the server administrator, like Talk chat itself.
 
 Private handoff stores draft text and a reference to the quoted message when a user transfers a draft. Favorite GIFs store provider IDs and labels. Personal stickers store original PNG or APNG files for the authenticated user's devices. Photo notes store coordinates and discussion text for a specific version of a shared file. A new post on a photo is also sent to the conversation as a Talk message from its author. Sticker placements store the reply and target message IDs and the overlay geometry. Direct sticker layers store the original PNG or APNG, its author, target message ID, and position.]]></description>
-	<version>0.12.0</version>
+	<version>0.12.1</version>
 	<licence>agpl</licence>
 	<author homepage="https://github.com/nks-hub">NKS Hub</author>
 	<namespace>OwnTalkExtensions</namespace>
